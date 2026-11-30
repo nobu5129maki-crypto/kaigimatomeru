@@ -256,7 +256,7 @@ describe('まとめ', () => {
       length: 'c400',
       style: 'bullets',
     })
-    expect(doc.plain).toContain('首都高の渋滞を確認しました')
+    expect(doc.plain).toContain('首都高の渋滞を確認')
     expect(doc.plain).toContain('重大な問題')
     expect(doc.plain).not.toContain('首都高の重大')
     expect(doc.plain).not.toContain('渋滞な')
@@ -353,6 +353,37 @@ describe('まとめ', () => {
     expect(listed.headline.length).toBeGreaterThan(0)
     expect(listed.blocks.some((block) => block.list)).toBe(true)
     expect(SAMPLE_TRANSCRIPT).toContain(listed.headline)
+  })
+
+  it('箇条書きは発言の全文ではなく要点だけを書く', () => {
+    const text = [
+      '佐藤：今日は価格と発売日を決めたいです。前回は980円と1,280円で意見が分かれました。',
+      '田中：初回価格は980円、3月1日から1,080円へ見直す案で進めたいです。',
+      '鈴木：パッケージの色は青と緑で保留です。資材の発注期限は11月28日です。',
+      '高橋：説明文の確認は高橋と一緒に11月27日までに終えます。',
+      '鈴木：販促物の直したデータは来週水曜までに共有フォルダへ置きます。',
+    ].join('\n')
+    const doc = summarize({
+      text,
+      title: '価格',
+      date: SAMPLE_DATE,
+      attendees: '佐藤、田中、鈴木',
+      length: 'c400',
+      style: 'bullets',
+    })
+    const lines = doc.blocks.flatMap((block) => block.lines)
+    expect(lines.length).toBeGreaterThan(0)
+    expect(doc.blocks.every((block) => block.list)).toBe(true)
+    const full = '初回価格は980円、3月1日から1,080円へ見直す案で進めたいです。'
+    expect(lines.includes(full)).toBe(false)
+    expect(lines.some((line) => line.includes('今日は価格と発売日を決めたいです。前回は'))).toBe(false)
+    expect(lines.some((line) => line.includes('案で進めたい'))).toBe(false)
+    expect(doc.plain).toContain('980')
+    expect(doc.plain).toContain('11月27日まで')
+    expect(doc.plain).not.toContain('11月27日ま。')
+    expect(doc.plain).not.toContain('11月27日ま\n')
+    expect(lines.every((line) => !/^[にでへとをがは、]/.test(line))).toBe(true)
+    for (const line of lines) expect(text.includes(line), line).toBe(true)
   })
 
   it('箇条書きは項目だけで並べる', () => {

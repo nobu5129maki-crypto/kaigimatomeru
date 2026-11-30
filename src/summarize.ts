@@ -42,8 +42,8 @@ export const STYLE_GROUPS: { id: StyleGroup; label: string }[] = [
 
 export const STYLES: Record<StyleId, { label: string; hint: string; group: StyleGroup }> = {
   titled: { label: '見出しをつける', hint: 'タイトルを一つつけます', group: 'shape' },
-  bullets: { label: '箇条書き', hint: '一つのことずつ、行を分けます', group: 'shape' },
-  titledList: { label: '見出しと箇条書き', hint: '見出しの下を、項目だけで読みます', group: 'shape' },
+  bullets: { label: '箇条書き', hint: '発言を要約し、一つのことずつ残します', group: 'shape' },
+  titledList: { label: '見出しと箇条書き', hint: '見出しの下を、要約した項目で読みます', group: 'shape' },
   lead: { label: '結論からはじめる', hint: '最初に決まったこと、あとから経緯です', group: 'shape' },
   timeline: { label: '時系列', hint: '話の流れが分かる順で残します', group: 'shape' },
   contrast: { label: '賛成と懸念', hint: 'まとまったことと、残った不安を分けます', group: 'shape' },
@@ -596,11 +596,190 @@ function renderPoint(units: Unit[]): { headline: string; blocks: SummaryBlock[] 
 }
 
 function renderBullets(units: Unit[], headline: string): { headline: string; blocks: SummaryBlock[] } {
-  const lines = clausesOf(units)
+  const lines = uniqueLines(units.flatMap((unit) => bulletLines(unit)))
   return {
     headline,
     blocks: lines.length ? [{ heading: headline ? '' : '要点', lines, list: true }] : [],
   }
+}
+
+function bulletLines(unit: Unit): string[] {
+  const body = spokenBody(unit.text)
+  const sentences = body
+    .split(/(?<=[。！？!?])/)
+    .map((part) => part.replace(/^[^：:\n。！？!?]{1,16}[：:]/, '').trim())
+    .filter((part) => hasWords(part))
+  const parts = sentences.length > 0 ? sentences : [body]
+  return parts.flatMap((part) => gistLines(part, unit.kind)).filter((line) => line.length > 0)
+}
+
+function gistLines(sentence: string, kind?: Kind): string[] {
+  const source = sentence.trim()
+  const text = polishSentence(source)
+  if (!text) return []
+  if (charCount(text) > 20 && text.includes('、')) {
+    const bits = text
+      .split('、')
+      .map((bit) => bit.trim())
+      .filter((bit) => charCount(bit) >= 6 && source.includes(bit))
+    const lines = bits.flatMap((bit) => (charCount(bit) > 20 ? [shrinkClause(bit, source, kind)] : [bit]))
+    const spoken = lines.map((bit) => closeAsSpoken(bit, source)).filter((line) => line.length > 0)
+    if (spoken.length > 0) return spoken
+  }
+  const line = closeAsSpoken(charCount(text) > 20 ? shrinkClause(text, source, kind) : text, source)
+  return line ? [line] : []
+}
+
+function polishSentence(source: string): string {
+  let text = trimSpokenTail(source.replace(/[。！？!?]+$/g, '').trim().replace(/^決定(?:は|事項は)[、,]/, '').trim(), source)
+  const lead = /^(?:今日は|前回は|それでは|では|また|それで|ちなみに|なお|あと(?![\d０-９]))/
+  if (lead.test(text)) {
+    const next = text.replace(lead, '').trim()
+    if (charCount(next) >= 6 && source.includes(next)) text = next
+  }
+  text = trimSpokenTail(text, source)
+  return charCount(text) >= 6 && source.includes(text) ? text : ''
+}
+
+function shrinkClause(text: string, source: string, kind?: Kind): string {
+  const span = text.includes('、') ? salientSpan(text, source, kind) : aroundFact(text, 18)
+  return charCount(span) >= 6 && source.includes(span) ? span : text
+}
+
+function trimSpokenTail(text: string, source: string): string {
+  const tails = ['案で進めたいです', '案で進めたい', '案で進めます', 'と思います', 'と考えます', 'ということです', 'してください', 'しました', 'します', 'です']
+  let current = text
+  for (const tail of tails) {
+    if (!current.endsWith(tail)) continue
+    if (tail === 'しました' || tail === 'します') {
+      const before = current.slice(0, -tail.length)
+      const last = Array.from(before).pop() ?? ''
+      if (/[\u3040-\u309f]/.test(last)) continue
+    }
+    const next = current.slice(0, -tail.length).replace(/[、，,\s　]+$/g, '').trim()
+    if (charCount(next) >= 6 && source.includes(next)) current = next
+  }
+  return current
+}
+
+function salientSpan(text: string, source: string, kind?: Kind): string {
+  const bits = text.split('、').map((bit) => bit.trim()).filter((bit) => bit.length > 0)
+  if (bits.length <= 1) return cutAtParticle(text, 22)
+  let best = ''
+  let bestScore = -1
+  for (let start = 0; start < bits.length; start += 1) {
+    let span = ''
+    for (let end = start; end < bits.length; end += 1) {
+      const next = span ? `${span}、${bits[end]}` : bits[end]
+      if (!source.includes(next)) break
+      if (charCount(next) > 28) {
+        if (end === start) {
+          const cut = cutAtParticle(next, 22)
+          const score = spanScore(cut, kind)
+          if (score > bestScore || (score === bestScore && charCount(cut) < charCount(best))) {
+            best = cut
+            bestScore = score
+          }
+        }
+        break
+      }
+      span = next
+      const score = spanScore(span, kind)
+      if (score > bestScore || (score === bestScore && charCount(span) < charCount(best))) {
+        best = span
+        bestScore = score
+      }
+    }
+  }
+  return best || cutAtParticle(text, 22)
+}
+
+function spanScore(span: string, kind?: Kind): number {
+  const numbers = span.match(/\d[\d,]*/g)?.length ?? 0
+  return clauseScore(span, kind) + numbers * 3 - (span.includes('ではなく') ? 4 : 0)
+}
+
+function cutAtParticle(text: string, limit: number): string {
+  if (charCount(text) <= limit) return text
+  const slice = Array.from(text).slice(0, limit).join('')
+  let cut = -1
+  for (let index = slice.length - 1; index >= 6; index -= 1) {
+    if ('、はがをにへとで'.includes(slice[index] ?? '')) cut = index
+  }
+  const head = (cut > 0 ? slice.slice(0, cut) : slice).replace(/[、，,\s　]+$/g, '')
+  return text.includes(head) && charCount(head) >= 6 ? head : text
+}
+
+function aroundFact(text: string, limit: number): string {
+  const match = text.match(/\d[\d,]*/)
+  if (!match || match.index == null) return tailClause(text, limit)
+  const numberAt = match.index
+  const numberEnd = numberAt + match[0].length
+  let start = 0
+  for (let index = numberAt - 1; index >= 0; index -= 1) {
+    if (isCut(text, index)) {
+      start = index + 1
+      break
+    }
+  }
+  let end = text.length
+  for (let index = numberEnd; index < text.length; index += 1) {
+    if (!isCut(text, index)) continue
+    if (charCount(text.slice(start, index)) < 6) continue
+    end = index
+    break
+  }
+  let slice = text.slice(start, end).trim()
+  if (/^月/.test(slice) && start > 0) {
+    let prev = 0
+    for (let index = start - 2; index >= 0; index -= 1) {
+      if (isCut(text, index)) {
+        prev = index + 1
+        break
+      }
+    }
+    const wider = text.slice(prev, end).trim()
+    if (charCount(wider) >= 6 && charCount(wider) <= limit && text.includes(wider)) slice = wider
+  }
+  if (charCount(slice) >= 6 && charCount(slice) <= limit && text.includes(slice)) return slice
+  if (charCount(slice) > limit) return tailClause(slice, limit)
+  return charCount(text) <= limit ? text : tailClause(text, limit)
+}
+
+function tailClause(text: string, limit: number): string {
+  if (charCount(text) <= limit) return text
+  const chars = Array.from(text)
+  const offset = Math.max(0, chars.length - limit)
+  let cut = offset
+  for (let index = offset; index < chars.length - 6; index += 1) {
+    if (!isCut(text, index)) continue
+    cut = index + 1
+    break
+  }
+  const head = chars.slice(cut).join('').replace(/^[にでへとをがは、]+/, '')
+  if (charCount(head) >= 6 && text.includes(head)) return head
+  const plain = chars.slice(offset).join('').replace(/^[にでへとをがは、]+/, '')
+  return charCount(plain) >= 6 && text.includes(plain) ? plain : text
+}
+
+function isCut(text: string, index: number): boolean {
+  const ch = text[index] ?? ''
+  if (!'はがをにへとで、'.includes(ch)) return false
+  const prev = text[index - 1] ?? ''
+  const prev2 = text[index - 2] ?? ''
+  if (ch === 'で' && prev === 'ま') return false
+  if (ch === 'に' && prev === 'で' && prev2 === 'ま') return false
+  return true
+}
+
+function closeAsSpoken(text: string, source: string): string {
+  const stem = text.trim().replace(/[。！？!?…]+$/g, '')
+  if (charCount(stem) < 6) return ''
+  if (source.includes(`${stem}。`)) return `${stem}。`
+  if (source.includes(`${stem}！`)) return `${stem}！`
+  if (source.includes(`${stem}？`)) return `${stem}？`
+  if (source.includes(stem)) return stem
+  return ''
 }
 
 function renderFlash(units: Unit[]): { headline: string; blocks: SummaryBlock[] } {
