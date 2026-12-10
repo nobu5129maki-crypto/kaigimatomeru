@@ -52,6 +52,53 @@ const headings = new Set([
   'そのあと',
 ])
 
+const ITEM_LABELS = [
+  '要点',
+  '結論',
+  '経緯',
+  'はじめに',
+  '次に',
+  'そのあと',
+  'まとまったこと',
+  '残っていること',
+  'やること',
+  '期限',
+  '分かっていること',
+  '何を',
+  'なぜ',
+  'いつ',
+  'どこで',
+  'どのように',
+  '誰が',
+  '要旨',
+  '本文',
+  'リード',
+  '用件',
+  '決まったこと',
+  '論点',
+  '宿題',
+  '次回',
+  '確認されたこと',
+  '決定事項',
+  '保留・懸念',
+  '確認事項',
+  '言いたいこと',
+]
+
+function spokenCores(line: string): string[] {
+  return line
+    .replace(/…$/g, '')
+    .split('、')
+    .map((part) => {
+      let text = part.replace(/[。！？!?]+$/g, '').trim()
+      const label = ITEM_LABELS.find((name) => text.startsWith(`${name}は`))
+      if (label) text = text.slice(label.length + 1).trim()
+      if (text === '会議の要点を共有します' || text === '以上です') return ''
+      return text
+    })
+    .filter((text) => charCount(text) >= 6)
+}
+
 function digitsOf(text: string): string[] {
   return [...text.matchAll(/\d[\d,]*/g)].map((match) => match[0].replace(/,/g, ''))
 }
@@ -196,9 +243,9 @@ describe('まとめ', () => {
         for (const block of doc.blocks) {
           expect(headings.has(block.heading) || SAMPLE_TRANSCRIPT.includes(block.heading)).toBe(true)
           for (const line of block.lines) {
-            if (line === '会議の要点を共有します。' || line === '以上です。') continue
-            const core = line.replace(/…$/g, '')
-            expect(SAMPLE_TRANSCRIPT.includes(core), `${style} ${line}`).toBe(true)
+            for (const core of spokenCores(line)) {
+              expect(SAMPLE_TRANSCRIPT.includes(core), `${style} ${core}`).toBe(true)
+            }
           }
         }
       }
@@ -217,6 +264,45 @@ describe('まとめ', () => {
     expect(doc.headline.length).toBeGreaterThan(0)
     expect(doc.plain).toContain('980')
     expect(doc.charCount).toBeGreaterThanOrEqual(doc.min)
+  })
+
+  it('形と調子と型は項目を実行してから一つの文になる', () => {
+    const once = (style: StyleId, marks: string[]) => {
+      const doc = summarize({
+        text: SAMPLE_TRANSCRIPT,
+        title: SAMPLE_TITLE,
+        date: SAMPLE_DATE,
+        attendees: SAMPLE_ATTENDEES,
+        length: 'c800',
+        style,
+      })
+      expect(doc.blocks, style).toHaveLength(1)
+      const line = doc.blocks[0]?.lines[0] ?? ''
+      expect(line.endsWith('。'), style).toBe(true)
+      expect(line.slice(0, -1).includes('。'), style).toBe(false)
+      for (const mark of marks) expect(line, style).toContain(mark)
+    }
+    once('fivew', ['何をは', 'なぜは', 'いつは', 'どこでは', 'どのようには', '誰がは'])
+    const five = summarize({
+      text: SAMPLE_TRANSCRIPT,
+      title: SAMPLE_TITLE,
+      date: SAMPLE_DATE,
+      attendees: SAMPLE_ATTENDEES,
+      length: 'c800',
+      style: 'fivew',
+    })
+    const fiveLine = five.blocks[0]?.lines[0] ?? ''
+    expect(fiveLine).toMatch(/何をは決定は、初回4,000本を980円/)
+    expect(fiveLine).toMatch(/どこでは場所は本社会議室/)
+    expect(fiveLine).toMatch(/誰がは担当は鈴木/)
+    expect(fiveLine).toMatch(/どのようには[^。]*(共有フォルダ|注釈|明記|A4)/)
+    expect(fiveLine).toMatch(/いつは[^。]*(\d+月|\d+日|来週|次回)/)
+    expect(fiveLine.includes('どこでは店舗向け')).toBe(false)
+    once('news', ['リードは', '本文は'])
+    once('politics', ['決まったことは', '論点は', '宿題は', '次回は'])
+    once('minutes', ['決定事項は', '宿題は', '次回は'])
+    once('mail', ['会議の要点を共有します', '用件は', '以上です'])
+    once('memo', ['要点は'])
   })
 
   it('政治記者風は決まったことと論点に分ける', () => {
@@ -242,9 +328,10 @@ describe('まとめ', () => {
       style: 'titledList',
     })
     expect(doc.headline.length).toBeGreaterThan(0)
-    expect(doc.blocks.some((block) => block.list)).toBe(true)
-    expect(documentText(doc)).toContain('・')
-    expect(doc.charCount).toBeGreaterThanOrEqual(doc.min)
+    expect(doc.blocks).toHaveLength(1)
+    expect(doc.blocks[0]?.lines).toHaveLength(1)
+    expect(documentText(doc)).not.toContain('・')
+    expect(doc.plain).toContain('980')
   })
 
   it('音が近い語は前後の文から選び直す', () => {
@@ -320,29 +407,33 @@ describe('まとめ', () => {
   })
 
   it('形は話した文の写しではなく、その形の項目になる', () => {
-    const expectShape = (style: StyleId, heading: string) => {
+    const expectShape = (style: StyleId, mark: string) => {
       const doc = summarize({
         text: SAMPLE_TRANSCRIPT,
         title: SAMPLE_TITLE,
         date: SAMPLE_DATE,
         attendees: SAMPLE_ATTENDEES,
-        length: 'c400',
+        length: 'c800',
         style,
       })
-      expect(doc.blocks.some((block) => block.heading === heading), style).toBe(true)
+      expect(doc.blocks, style).toHaveLength(1)
+      expect(doc.blocks[0]?.lines, style).toHaveLength(1)
+      expect(doc.blocks[0]?.lines[0].endsWith('。'), style).toBe(true)
+      expect(doc.blocks[0]?.lines[0].slice(0, -1).includes('。'), style).toBe(false)
+      expect(doc.plain, style).toContain(mark)
       if (style !== 'todo') expect(doc.plain, style).toContain('980')
       for (const block of doc.blocks) {
         for (const line of block.lines) expect(line.includes('：'), `${style} ${line}`).toBe(false)
       }
     }
-    expectShape('bullets', '要点')
-    expectShape('lead', '結論')
+    expectShape('bullets', '要点は')
+    expectShape('lead', '結論は')
     expectShape('timeline', 'はじめに')
     expectShape('contrast', 'まとまったこと')
-    expectShape('todo', 'やること')
+    expectShape('todo', 'やることは')
     expectShape('flash', '分かっていること')
-    expectShape('fivew', '何を')
-    expectShape('report', '要旨')
+    expectShape('fivew', '何をは')
+    expectShape('report', '要旨は')
     const listed = summarize({
       text: SAMPLE_TRANSCRIPT,
       title: SAMPLE_TITLE,
@@ -352,7 +443,8 @@ describe('まとめ', () => {
       style: 'titledList',
     })
     expect(listed.headline.length).toBeGreaterThan(0)
-    expect(listed.blocks.some((block) => block.list)).toBe(true)
+    expect(listed.blocks).toHaveLength(1)
+    expect(listed.blocks[0]?.lines).toHaveLength(1)
     expect(SAMPLE_TRANSCRIPT).toContain(listed.headline)
   })
 
@@ -373,18 +465,17 @@ describe('まとめ', () => {
       style: 'bullets',
     })
     const lines = doc.blocks.flatMap((block) => block.lines)
-    expect(lines.length).toBeGreaterThan(0)
-    expect(doc.blocks.every((block) => block.list)).toBe(true)
+    expect(lines).toHaveLength(1)
+    expect(lines[0].endsWith('。')).toBe(true)
+    expect(doc.plain).toContain('要点は')
     const full = '初回価格は980円、3月1日から1,080円へ見直す案で進めたいです。'
-    expect(lines.includes(full)).toBe(false)
-    expect(lines.some((line) => line.includes('今日は価格と発売日を決めたいです。前回は'))).toBe(false)
-    expect(lines.some((line) => line.includes('案で進めたい'))).toBe(false)
+    expect(doc.plain.includes(full)).toBe(false)
+    expect(doc.plain.includes('今日は価格と発売日を決めたいです。前回は')).toBe(false)
+    expect(doc.plain.includes('案で進めたい')).toBe(false)
     expect(doc.plain).toContain('980')
     expect(doc.plain).toContain('11月27日まで')
     expect(doc.plain).not.toContain('11月27日ま。')
-    expect(doc.plain).not.toContain('11月27日ま\n')
-    expect(lines.every((line) => !/^[にでへとをがは、]/.test(line))).toBe(true)
-    for (const line of lines) expect(text.includes(line), line).toBe(true)
+    for (const core of spokenCores(lines[0])) expect(text.includes(core), core).toBe(true)
   })
 
   it('箇条書きは項目だけで並べる', () => {
@@ -396,7 +487,8 @@ describe('まとめ', () => {
       length: 'c200',
       style: 'bullets',
     })
-    expect(doc.blocks.every((block) => block.list)).toBe(true)
+    expect(doc.blocks).toHaveLength(1)
+    expect(doc.blocks[0]?.lines[0].endsWith('。')).toBe(true)
     expect(doc.plain).toContain('980')
   })
 
@@ -418,6 +510,8 @@ describe('まとめ', () => {
     expect(doc.blocks[0]?.heading).toBe('')
     expect(doc.plain).not.toContain('箇条書き')
     expect(doc.plain).toContain('980')
+    expect(doc.plain).toContain('要点は')
+    expect(doc.plain).toContain('やることは')
   })
 
   it('短い原稿でも、選んだ形の見出しは残る', () => {
@@ -455,6 +549,12 @@ describe('まとめ', () => {
     expect(doc.styleLabel).toContain('議事録')
     expect(doc.plain).not.toContain('箇条書き')
     expect(doc.plain).toContain('980')
+    expect(doc.plain).toContain('要点は')
+    expect(doc.plain).toContain('リードは')
+    expect(doc.plain).toContain('決定事項は')
+    const line = doc.blocks[0]?.lines[0] ?? ''
+    expect(line.endsWith('。')).toBe(true)
+    expect(line.slice(0, -1).includes('。')).toBe(false)
   })
 
   it('要点の長さでも、選んだ形と調子を同じ原稿に入れる', () => {
@@ -506,19 +606,15 @@ describe('まとめ', () => {
       length: 'c200',
       style: 'point',
     })
-    expect(doc.blocks.some((block) => block.list && block.heading === '言いたいこと')).toBe(true)
-    expect(doc.blocks.reduce((sum, block) => sum + block.lines.length, 0)).toBeGreaterThan(1)
+    expect(doc.blocks).toHaveLength(1)
+    expect(doc.plain).toContain('言いたいことは')
     expect(doc.plain).toContain('980')
     expect(doc.plain).toContain('要するに')
     expect(doc.plain).not.toContain('どう思いますか')
     expect(doc.plain).not.toContain('色は？')
     expect(doc.plain).not.toContain('えーと')
     expect(doc.note).toContain('田中')
-    for (const block of doc.blocks) {
-      for (const line of block.lines) {
-        expect(interview.includes(line), line).toBe(true)
-      }
-    }
+    for (const core of spokenCores(doc.blocks[0]?.lines[0] ?? '')) expect(interview.includes(core), core).toBe(true)
   })
 
   it('議事録は決定事項を出す', () => {
