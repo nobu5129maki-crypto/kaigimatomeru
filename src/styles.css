@@ -24,7 +24,7 @@ body {
     radial-gradient(circle at top left, rgba(157, 44, 28, 0.05), transparent 28%),
     var(--paper);
 }
-button, input, textarea { font: inherit; color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 :focus-visible {
   outline: 3px solid var(--focus);
@@ -119,7 +119,7 @@ label, legend {
   font-weight: 700;
   color: var(--muted);
 }
-input, textarea {
+input, textarea, select {
   width: 100%;
   border: 1px solid #d9cdbb;
   background: #fff;

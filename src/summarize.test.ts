@@ -313,7 +313,8 @@ describe('まとめ', () => {
     expect(SAMPLE_TRANSCRIPT).toContain(doc.headline)
     expect(doc.blocks.some((block) => block.list)).toBe(false)
     expect(documentText(doc)).not.toContain('・')
-    expect(doc.blocks.some((block) => block.heading.includes('読みやすいメモ'))).toBe(true)
+    expect(doc.blocks).toHaveLength(1)
+    expect(doc.blocks[0]?.heading).toBe('')
     expect(doc.styleLabel).toContain('見出しをつける')
     expect(doc.styleLabel).toContain('読みやすいメモ')
   })
@@ -413,8 +414,9 @@ describe('まとめ', () => {
     expect(doc.charCount).toBeGreaterThan(0)
     expect(doc.styleLabel).toContain('箇条書き')
     expect(doc.styleLabel).toContain('やること')
-    expect(doc.blocks.some((block) => block.heading.includes('箇条書き'))).toBe(true)
-    expect(doc.blocks.some((block) => block.heading.includes('やること'))).toBe(true)
+    expect(doc.blocks).toHaveLength(1)
+    expect(doc.blocks[0]?.heading).toBe('')
+    expect(doc.plain).not.toContain('箇条書き')
     expect(doc.plain).toContain('980')
   })
 
@@ -428,8 +430,9 @@ describe('まとめ', () => {
       style: 'bullets',
       styles: ['bullets', 'todo'],
     })
-    expect(doc.blocks.some((block) => block.heading.includes('箇条書き'))).toBe(true)
-    expect(doc.blocks.some((block) => block.heading.includes('やること'))).toBe(true)
+    expect(doc.blocks).toHaveLength(1)
+    expect(doc.plain).toContain('980')
+    expect(doc.plain).toContain('広告案')
     expect(doc.charCount).toBeLessThanOrEqual(doc.max)
   })
 
@@ -445,9 +448,12 @@ describe('まとめ', () => {
     })
     expect(doc.charCount).toBeLessThanOrEqual(doc.max)
     expect(doc.charCount).toBeGreaterThan(0)
-    expect(doc.blocks.some((block) => block.heading.includes('箇条書き'))).toBe(true)
-    expect(doc.blocks.some((block) => block.heading.includes('新聞記事'))).toBe(true)
-    expect(doc.blocks.some((block) => block.heading.includes('議事録'))).toBe(true)
+    expect(doc.blocks).toHaveLength(1)
+    expect(doc.blocks[0]?.heading).toBe('')
+    expect(doc.styleLabel).toContain('箇条書き')
+    expect(doc.styleLabel).toContain('新聞記事')
+    expect(doc.styleLabel).toContain('議事録')
+    expect(doc.plain).not.toContain('箇条書き')
     expect(doc.plain).toContain('980')
   })
 
@@ -463,10 +469,29 @@ describe('まとめ', () => {
     })
     expect(doc.lengthLabel).toBe('要は、何が言いたい？')
     expect(doc.charCount).toBeLessThanOrEqual(doc.max)
-    expect(doc.blocks.some((block) => block.heading.includes('箇条書き'))).toBe(true)
-    expect(doc.blocks.some((block) => block.heading.includes('新聞記事'))).toBe(true)
-    expect(doc.blocks.some((block) => block.heading.includes('要は、何が言いたい？'))).toBe(true)
+    expect(doc.blocks).toHaveLength(1)
+    expect(doc.blocks[0]?.heading).toBe('')
     expect(doc.plain).toContain('980')
+  })
+
+  it('話者は選んだ形や調子と同じ一つの文に入る', () => {
+    const doc = summarize({
+      text: '話者1：初回価格は980円に決定しました。\n話者2：来週までに広告案を出します。',
+      title: '価格',
+      date: SAMPLE_DATE,
+      attendees: '佐藤、田中',
+      length: 'c800',
+      style: 'bullets',
+      styles: ['bullets', 'news', 'minutes'],
+      speakers: true,
+    })
+    expect(doc.blocks).toHaveLength(1)
+    expect(doc.plain).toContain('佐藤：')
+    expect(doc.plain).toContain('田中：')
+    expect(doc.plain).toContain('980')
+    expect(doc.plain).toContain('広告案')
+    expect(doc.plain).not.toContain('話者1')
+    expect(doc.plain).not.toContain('箇条書き')
   })
 
   it('要は何が言いたいは、長い答えだけを箇条書きにする', () => {

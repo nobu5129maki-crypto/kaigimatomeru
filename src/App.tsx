@@ -12,16 +12,7 @@ import {
   type RecPhase,
   type RecQuality,
 } from './studio'
-import {
-  combineRoster,
-  emptyRoster,
-  joinAttendees,
-  rememberRoster,
-  rosterFromHistory,
-  splitAttendees,
-  toggleAttendee,
-  type Roster,
-} from './roster'
+import { emptyRoster, rememberRoster, type Roster } from './roster'
 import {
   LENGTHS,
   STYLE_GROUPS,
@@ -37,7 +28,7 @@ import {
 
 const HISTORY_KEY = 'kaigimatomeru.history.v1'
 const PREF_KEY = 'kaigimatomeru.pref.v1'
-const ROSTER_KEY = 'kaigimatomeru.roster.v1'
+const ROSTER_KEY = 'kaigimatomeru.roster.v2'
 const SPEAKER_KEY = 'kaigimatomeru.speakers.v1'
 
 type HistoryItem = {
@@ -256,9 +247,13 @@ export function App() {
   const micBlock = recordingBlock()
 
   useEffect(() => {
-    const saved = loadHistory()
-    setHistory(saved)
-    setRoster(combineRoster(loadRoster(), rosterFromHistory(saved)))
+    try {
+      localStorage.removeItem('kaigimatomeru.roster.v1')
+    } catch {
+      /* 以前の名前一覧が読めなくても、入力は空のまま始める */
+    }
+    setHistory(loadHistory())
+    setRoster(loadRoster())
   }, [])
 
   function keepNames(nextTitle = title, nextAttendees = attendees) {
@@ -592,6 +587,7 @@ export function App() {
       length: picked.length,
       style: picked.styles[0] ?? 'memo',
       styles: picked.styles,
+      speakers,
     })
     const itemId = `${Date.now()}`
     openDraft(next, draftKey(next), next.charCount > 0 ? itemId : '')
@@ -681,7 +677,7 @@ export function App() {
           <p className="brand">会議まとめ</p>
           <h1>録音を、渡せる原稿に。</h1>
           <p className="lede">
-            録音した音声を、選んだ長さ、形、文章の調子で一つの原稿にします。会議の中身はサーバーへ送りません。
+            録音した音声を、選んだ長さ、形、調子、型、話者で一つの文にします。会議の中身はサーバーへ送りません。
           </p>
         </div>
       </header>
@@ -693,35 +689,34 @@ export function App() {
               <label htmlFor="meeting-title">会議名</label>
               <input
                 id="meeting-title"
+                name="kaigi-title"
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}
                 onBlur={(event) => keepNames(event.currentTarget.value, attendees)}
                 maxLength={80}
                 placeholder="例：発売会議"
-                list="meeting-titles"
-                autoComplete="organization"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
               />
-              <datalist id="meeting-titles">
-                {roster.titles.map((name) => (
-                  <option key={name} value={name} />
-                ))}
-              </datalist>
               {roster.titles.length > 0 ? (
-                <div className="picks" role="group" aria-label="前に使った会議名">
+                <select
+                  aria-label="前に使った会議名"
+                  value=""
+                  onChange={(event) => {
+                    const name = event.target.value
+                    if (!name) return
+                    setTitle(name)
+                    keepNames(name, attendees)
+                  }}
+                >
+                  <option value="">前に使った会議名</option>
                   {roster.titles.map((name) => (
-                    <button
-                      key={name}
-                      type="button"
-                      className={title.trim() === name ? 'is-on' : ''}
-                      onClick={() => {
-                        setTitle(name)
-                        keepNames(name, attendees)
-                      }}
-                    >
+                    <option key={name} value={name}>
                       {name}
-                    </button>
+                    </option>
                   ))}
-                </div>
+                </select>
               ) : null}
             </div>
             <label>
@@ -732,56 +727,39 @@ export function App() {
               <label htmlFor="meeting-people">出席者</label>
               <input
                 id="meeting-people"
+                name="kaigi-attendees"
                 value={attendees}
                 onChange={(event) => setAttendees(event.target.value)}
                 onBlur={(event) => keepNames(title, event.currentTarget.value)}
                 maxLength={120}
                 placeholder="例：佐藤、田中"
-                list="meeting-people-list"
                 autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
               />
-              <datalist id="meeting-people-list">
-                {roster.groups.map((group) => (
-                  <option key={group} value={group} />
-                ))}
-                {roster.names.map((name) => (
-                  <option key={name} value={name} />
-                ))}
-              </datalist>
               {roster.groups.length > 0 || roster.names.length > 0 ? (
-                <div className="picks" role="group" aria-label="前に使った出席者">
+                <select
+                  aria-label="前に使った出席者"
+                  value=""
+                  onChange={(event) => {
+                    const name = event.target.value
+                    if (!name) return
+                    setAttendees(name)
+                    keepNames(title, name)
+                  }}
+                >
+                  <option value="">前に使った出席者</option>
                   {roster.groups.map((group) => (
-                    <button
-                      key={group}
-                      type="button"
-                      className={joinAttendees(splitAttendees(attendees)) === group ? 'is-on crew' : 'crew'}
-                      onClick={() => {
-                        setAttendees(group)
-                        keepNames(title, group)
-                      }}
-                    >
+                    <option key={group} value={group}>
                       {group}
-                    </button>
+                    </option>
                   ))}
-                  {roster.names.map((name) => {
-                    const on = splitAttendees(attendees).includes(name)
-                    return (
-                      <button
-                        key={name}
-                        type="button"
-                        aria-pressed={on}
-                        className={on ? 'is-on' : ''}
-                        onClick={() => {
-                          const next = toggleAttendee(attendees, name)
-                          setAttendees(next)
-                          keepNames(title, next)
-                        }}
-                      >
-                        {name}
-                      </button>
-                    )
-                  })}
-                </div>
+                  {roster.names.map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
               ) : null}
             </div>
           </div>
@@ -958,7 +936,7 @@ export function App() {
               </button>
             </div>
           </fieldset>
-          <p className="fine">選んだ長さ、形、文章の調子、記録の型を、一つの原稿にまとめます。形は複数選べます。</p>
+          <p className="fine">選んだ長さ、形、調子、型、話者は、一つの文にまとめます。形は複数選べます。</p>
           {STYLE_GROUPS.filter((group) => group.id !== 'live').map((group) => {
             const multi = group.id === 'shape'
             return (
@@ -1104,6 +1082,7 @@ export function App() {
                           length: summaryLength,
                           style: summaryStyles[0] ?? 'memo',
                           styles: summaryStyles,
+                          speakers,
                         })
                         const opened = item.draft ? applyDraft(next, item.draft) : next
                         openDraft(opened, draftKey(item.draft ? next : opened), item.id)

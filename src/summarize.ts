@@ -66,6 +66,7 @@ export type SummarizeInput = {
   attendees: string
   length: LengthId
   style: StyleId
+  speakers?: boolean
 }
 
 export type SummaryBlock = {
@@ -131,10 +132,12 @@ function normalizeStyles(styles: StyleId[] | undefined, fallback: StyleId): Styl
 
 export function summarize(input: SummarizeInput & { styles?: StyleId[] }): SummaryResult {
   const text = chooseWords(input.text)
-  const result = summarizeChosen({ ...input, text })
-  if (text === input.text || result.charCount === 0) return result
+  const drafted = summarizeChosen({ ...input, text })
+  const stamped = input.speakers ? stampSpeakers(drafted, text, input.attendees) : drafted
+  const fitted = stamped.charCount > stamped.max ? { ...stamped, ...forceTrim(stamped, stamped.max) } : stamped
+  if (text === input.text || fitted.charCount === 0) return fitted
   const extra = '音の近い語は、前後の文から選びました。'
-  return { ...result, note: result.note ? `${result.note}${extra}` : extra }
+  return { ...fitted, note: fitted.note ? `${fitted.note}${extra}` : extra }
 }
 
 function summarizeChosen(input: SummarizeInput & { styles?: StyleId[] }): SummaryResult {
@@ -197,43 +200,16 @@ function summarizeSingle(input: SummarizeInput): SummaryResult {
 function summarizeShapes(input: SummarizeInput, shapes: StyleId[]): SummaryResult {
   const length = LENGTHS[input.length]
   const title = input.title.trim()
-  const bodyStyles = shapes.filter((id) => id !== 'titled')
-  const share = Math.max(1, bodyStyles.length)
-  const sliceMax = Math.max(70, Math.floor(length.max / share))
-  const sliceTarget = Math.max(40, Math.floor(length.target / share))
-  const sliceMin = Math.min(sliceTarget, Math.max(24, Math.floor(length.min / share)))
-  const source = splitUnits(input.text)
-  const used = new Set<number>()
+  const source = scoreUnits(splitUnits(input.text), shapes[0] ?? 'memo')
   const blocks: SummaryBlock[] = []
   let headline = ''
-  if (shapes.includes('titled')) {
-    const titledUnits = scoreUnits(source, 'titled')
-    const line = titleCandidates(titledUnits)[0] || headlineOf(titledUnits)
-    if (line && line !== title) headline = line
+  for (const style of shapes) {
+    const part = render(style, source, title)
+    if (!headline && part.headline && part.headline !== title) headline = part.headline
+    blocks.push(...part.blocks)
   }
-  for (const style of bodyStyles) {
-    const all = scoreUnits(source, style)
-    const fresh = all.filter((unit) => !used.has(unit.index))
-    const scored = fresh.length ? fresh : all
-    if (scored.length === 0) continue
-    const fitted = fitUnits(scored, style, title, sliceMax, sliceMin, sliceTarget)
-    if (fitted.charCount === 0) continue
-    if (!headline && fitted.headline && fitted.headline !== title) headline = fitted.headline
-    const plain = fitted.plain.replace(/\s/g, '')
-    for (const unit of scored) {
-      const core = unit.text.replace(/\s/g, '').slice(0, 18)
-      if (core.length >= 8 && plain.includes(core)) used.add(unit.index)
-    }
-    fitted.blocks.forEach((block, index) => {
-      const label = STYLES[style].label
-      const own = block.heading && block.heading !== label ? `${label}　${block.heading}` : label
-      blocks.push({
-        ...block,
-        heading: index === 0 ? own : block.heading,
-      })
-    })
-  }
-  const body = blocks.length ? forceTrim(finish({ headline, blocks }), length.max) : finish({ headline: '', blocks: [] })
+  const woven = weavePiece(blocks)
+  const body = woven.length ? forceTrim(finish({ headline, blocks: woven }), length.max) : finish({ headline: '', blocks: [] })
   let note = ''
   if (body.charCount > 0 && body.charCount < length.min) {
     note = '原稿が短いため、指定より短くなっています。話していないことは足していません。'
@@ -561,6 +537,68 @@ function render(
   if (style === 'mail') return finish(renderMail(units, title))
   if (style === 'point') return finish(renderPoint(units))
   return finish(renderMemo(units))
+}
+
+function weavePiece(blocks: SummaryBlock[]): SummaryBlock[] {
+  const seen = new Set<string>()
+  const sentences: string[] = []
+  for (const block of blocks) {
+    for (const line of block.lines) {
+      const text = line.trim()
+      const key = text.replace(/[。！？!?…\s]/g, '')
+      if (charCount(text) < 6 || seen.has(key)) continue
+      seen.add(key)
+      sentences.push(/[。！？!?…]$/.test(text) ? text : `${text}。`)
+    }
+  }
+  const kept = sentences.filter((line) => {
+    const core = line.replace(/[。！？!?…]+$/g, '')
+    return !sentences.some((other) => {
+      const otherCore = other.replace(/[。！？!?…]+$/g, '')
+      return otherCore.length > core.length && otherCore.includes(core)
+    })
+  })
+  if (kept.length === 0) return []
+  return [{ heading: '', lines: [kept.join('')] }]
+}
+
+function stampSpeakers(result: SummaryResult, transcript: string, attendees: string): SummaryResult {
+  const blocks = result.blocks.map((block) => ({
+    ...block,
+    lines: block.lines.map((line) => labelSpeaker(line, transcript, attendees)),
+  }))
+  const next = finish({ headline: result.headline, blocks })
+  return { ...result, ...next }
+}
+
+function labelSpeaker(line: string, transcript: string, attendees: string): string {
+  if (line === '会議の要点を共有します。' || line === '以上です。') return line
+  const parts = line.split(/(?<=[。！？!?])/)
+  const labeled = parts.map((part) => labelClause(part, transcript, attendees)).join('')
+  return labeled || line
+}
+
+function labelClause(part: string, transcript: string, attendees: string): string {
+  const text = part.trim()
+  if (!text || /^[^：:\n]{1,16}[：:]/.test(text)) {
+    const named = text.match(/^([^：:\n]{1,16})[：:]/)
+    if (!named) return part
+    const shown = displaySpeaker(named[1], attendees)
+    return shown === named[1] ? part : part.replace(named[1], shown)
+  }
+  const core = text.replace(/[。！？!?…]+$/g, '').slice(0, 18)
+  if (charCount(core) < 4) return part
+  const row = transcript.split(/\n/).find((item) => spokenBody(item).includes(core))
+  const name = row?.match(/^([^：:\n]{1,16})[：:]/)?.[1]
+  if (!name) return part
+  return `${displaySpeaker(name, attendees)}：${text}`
+}
+
+function displaySpeaker(name: string, attendees: string): string {
+  const match = /^話者(\d+)$/.exec(name)
+  if (!match) return name
+  const names = attendees.split(/[、,，]/).map((item) => item.trim()).filter(Boolean)
+  return names[Number(match[1]) - 1] || name
 }
 
 function finish(body: { headline: string; blocks: SummaryBlock[] }): {
