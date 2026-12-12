@@ -142,7 +142,7 @@ function login(): void
     $password = (string) ($_POST['password'] ?? '');
     $users = loadUsers();
     $hash = $users[$id] ?? null;
-    if (!is_string($hash) || $password === '' || !passwordMatches($password, $hash)) {
+    if (!is_string($hash) || $password === '' || strlen($password) > 256 || !passwordMatches($password, $hash)) {
         usleep(800000);
         json(401, ['ok' => false, 'message' => 'IDかパスワードが違います。']);
         return;
