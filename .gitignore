@@ -7,3 +7,4 @@ dist
 tsconfig.app.tsbuildinfo
 tsconfig.node.tsbuildinfo
 config/
+*.htpasswd

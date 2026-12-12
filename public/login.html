@@ -62,7 +62,10 @@
         var error = document.getElementById('error')
         var submit = document.getElementById('submit')
         try {
-          var saved = JSON.parse(localStorage.getItem(KEY) || 'null')
+          var saved = JSON.parse(localStorage.getItem(KEY) || 'null') || {
+            id: localStorage.getItem('kaigimatomeru_login_id'),
+            password: localStorage.getItem('kaigimatomeru_login_password'),
+          }
           if (saved && saved.id) id.value = saved.id
           if (saved && saved.password) password.value = saved.password
         } catch (e) {}

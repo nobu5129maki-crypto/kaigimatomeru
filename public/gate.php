@@ -10,21 +10,74 @@ function usersFile(): string
     while ($dir !== dirname($dir) && basename($dir) !== 'public_html') {
         $dir = dirname($dir);
     }
-    $outside = basename($dir) === 'public_html' ? dirname($dir) : dirname(__DIR__);
+    $outside = basename($dir) === 'public_html' ? dirname(dirname($dir)) : dirname(__DIR__);
     if ($folder === 'public_html') {
         $folder = 'root';
     }
-    return $outside . '/config/' . $folder . '-users.php';
+    return $outside . '/' . $folder . '.htpasswd';
 }
 
 function loadUsers(): array
 {
     $file = usersFile();
-    if (!is_file($file)) {
-        return [];
+    $lines = is_readable($file) ? file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : false;
+    $users = [];
+    foreach ($lines ?: [] as $line) {
+        $parts = explode(':', trim($line), 2);
+        if (count($parts) === 2 && $parts[0] !== '' && $parts[0][0] !== '#') {
+            $users[$parts[0]] = $parts[1];
+        }
     }
-    $users = require $file;
-    return is_array($users) ? $users : [];
+    return $users;
+}
+
+function apr1Bits(int $value, int $count): string
+{
+    $itoa = './0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
+    $out = '';
+    for (; $count > 0; $count--, $value >>= 6) {
+        $out .= $itoa[$value & 0x3f];
+    }
+    return $out;
+}
+
+function apr1(string $password, string $salt): string
+{
+    $salt = substr($salt, 0, 8);
+    $len = strlen($password);
+    $mix = md5($password . $salt . $password, true);
+    $ctx = $password . '$apr1$' . $salt;
+    for ($i = $len; $i > 0; $i -= 16) {
+        $ctx .= substr($mix, 0, min(16, $i));
+    }
+    for ($i = $len; $i > 0; $i >>= 1) {
+        $ctx .= ($i & 1) ? "\0" : $password[0];
+    }
+    $final = md5($ctx, true);
+    for ($i = 0; $i < 1000; $i++) {
+        $next = ($i & 1) ? $password : $final;
+        $next .= ($i % 3) ? $salt : '';
+        $next .= ($i % 7) ? $password : '';
+        $next .= ($i & 1) ? $final : $password;
+        $final = md5($next, true);
+    }
+    $c = array_values(unpack('C*', $final));
+    return '$apr1$' . $salt . '$'
+        . apr1Bits(($c[0] << 16) | ($c[6] << 8) | $c[12], 4)
+        . apr1Bits(($c[1] << 16) | ($c[7] << 8) | $c[13], 4)
+        . apr1Bits(($c[2] << 16) | ($c[8] << 8) | $c[14], 4)
+        . apr1Bits(($c[3] << 16) | ($c[9] << 8) | $c[15], 4)
+        . apr1Bits(($c[4] << 16) | ($c[10] << 8) | $c[5], 4)
+        . apr1Bits($c[11], 2);
+}
+
+function passwordMatches(string $password, string $hash): bool
+{
+    if (strncmp($hash, '$apr1$', 6) === 0) {
+        $salt = explode('$', $hash)[2] ?? '';
+        return $salt !== '' && hash_equals($hash, apr1($password, $salt));
+    }
+    return password_verify($password, $hash);
 }
 
 function basePath(): string
@@ -72,7 +125,7 @@ function requestedPath(): string
 function wantsPage(string $rel): bool
 {
     $accept = $_SERVER['HTTP_ACCEPT'] ?? '';
-    return str_ends_with($rel, '.html') || str_contains($accept, 'text/html');
+    return substr($rel, -5) === '.html' || strpos($accept, 'text/html') !== false;
 }
 
 function json(int $status, array $body): void
@@ -89,7 +142,7 @@ function login(): void
     $password = (string) ($_POST['password'] ?? '');
     $users = loadUsers();
     $hash = $users[$id] ?? null;
-    if (!is_string($hash) || $password === '' || !password_verify($password, $hash)) {
+    if (!is_string($hash) || $password === '' || !passwordMatches($password, $hash)) {
         usleep(800000);
         json(401, ['ok' => false, 'message' => 'IDかパスワードが違います。']);
         return;
@@ -131,7 +184,7 @@ function serveFile(string $rel): void
     $ext = strtolower(pathinfo($path, PATHINFO_EXTENSION));
     header('Content-Type: ' . ($types[$ext] ?? 'application/octet-stream'));
     header('X-Content-Type-Options: nosniff');
-    $hashed = str_contains($path, DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR);
+    $hashed = strpos($path, DIRECTORY_SEPARATOR . 'assets' . DIRECTORY_SEPARATOR) !== false;
     header('Cache-Control: ' . ($hashed ? 'private, max-age=31536000, immutable' : 'private, no-cache'));
     header('Content-Length: ' . (string) filesize($path));
     if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'HEAD') {
