@@ -24,3 +24,9 @@ npm test
 npm run dev
 npm run build
 ```
+
+## 公開とログイン
+
+`npm run build` で作った `dist/` の中身を、公開するフォルダにそのまま置きます。`.htaccess` がすべてのアクセスを `gate.php` に通し、ログインしていなければ `login.html` を出します。
+
+IDとパスワードは、`public_html` の外の `config/<フォルダ名>-users.php` に `['ID' => password_hash(...)]` の形で置きます。このファイルはコミットしません。
