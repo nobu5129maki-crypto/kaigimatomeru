@@ -1211,7 +1211,7 @@ function fiveFacts(text: string, kind: Kind): { slot: string; text: string }[] {
       .slice((found.index ?? 0) + found[0].length, dates[i + 1]?.index ?? rest.length)
       .split(/(?<=[しりてきがけ]|ます|です)、/)[0]
     const moved = /^、?に(?:延期|変更)/.test(after) && !/せず|しない|しません|ではなく|見送/.test(after)
-    const dropped = /せず|しない|しません|ではなく|中止|見送|予定でした|でしたが|だったが|延期|変更/.test(after)
+    const dropped = /せず|しない|しません|ではなく|中止|見送|予定でした|でしたが|だったが|延期|変更/.test(after) || /(?:予定|つもり)[^、]*が$/.test(after)
     return { found, moved, ok: /^[、に]/.test(after) && (moved || !dropped) }
   })
   const when = (dated.find((date) => date.moved) ?? dated.find((date) => date.ok))?.found
