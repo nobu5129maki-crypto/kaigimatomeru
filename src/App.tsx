@@ -677,7 +677,7 @@ export function App() {
           <p className="brand">会議まとめ</p>
           <h1>録音を、渡せる原稿に。</h1>
           <p className="lede">
-            録音した音声を、選んだ長さ、形、調子、型、話者で一つの文にします。会議の中身はサーバーへ送りません。
+            録音した音声を、選んだ長さ、形、調子、型、話者で一つの原稿にします。会議の中身はサーバーへ送りません。
           </p>
         </div>
       </header>
@@ -936,7 +936,7 @@ export function App() {
               </button>
             </div>
           </fieldset>
-          <p className="fine">選んだ長さ、形、調子、型、話者は、一つの文にまとめます。形は複数選べます。</p>
+          <p className="fine">選んだ形の見出しと順番を守って、一つの原稿にまとめます。形は複数選べます。</p>
           {STYLE_GROUPS.filter((group) => group.id !== 'live').map((group) => {
             const multi = group.id === 'shape'
             return (

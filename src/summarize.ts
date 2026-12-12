@@ -49,7 +49,7 @@ export const STYLES: Record<StyleId, { label: string; hint: string; group: Style
   contrast: { label: '賛成と懸念', hint: 'まとまったことと、残った不安を分けます', group: 'shape' },
   todo: { label: 'やること', hint: '誰が何をするかを項目にします', group: 'shape' },
   flash: { label: '速報', hint: '見出しと、いま分かっている要点です', group: 'shape' },
-  fivew: { label: '5W1H', hint: '何を、なぜ、いつ、どこで、どのようにに分けます', group: 'shape' },
+  fivew: { label: '5W1H', hint: '何を、なぜ、いつ、どこで、どのように、誰がに分けます', group: 'shape' },
   report: { label: '報告書', hint: '要旨、本文、やることに分けます', group: 'shape' },
   news: { label: '新聞記事', hint: '見出し、リード、本文の順です', group: 'voice' },
   politics: { label: '政治記者風', hint: '決まったこと、論点、宿題、次回に分けます', group: 'voice' },
@@ -144,6 +144,7 @@ function summarizeChosen(input: SummarizeInput & { styles?: StyleId[] }): Summar
   const chosen = normalizeStyles(input.styles, input.style).filter((id, index, all) => all.indexOf(id) === index)
   const withPoint =
     input.length === 'point' && !chosen.includes('point') ? orderStyles([...chosen, 'point']) : chosen
+  if (withPoint.some(isShape)) return summarizeShaped(input, withPoint)
   if (withPoint.length > 1) return summarizeShapes(input, withPoint)
   if (withPoint[0] === 'point' || input.length === 'point') return summarizePoint(input)
   return summarizeSingle({ ...input, style: withPoint[0] })
@@ -195,6 +196,142 @@ function summarizeSingle(input: SummarizeInput): SummaryResult {
     note,
     title: title || fitted.headline || '会議まとめ',
   }
+}
+
+function isShape(id: StyleId): boolean {
+  return STYLES[id].group === 'shape'
+}
+
+const SECTION_SHAPES: StyleId[] = ['contrast', 'todo', 'flash', 'fivew', 'report']
+
+function summarizeShaped(input: SummarizeInput, styles: StyleId[]): SummaryResult {
+  const shapes = styles.filter(isShape)
+  const extras = styles.filter((id) => !isShape(id))
+  const point = input.length === 'point' || extras.includes('point')
+  const length = LENGTHS[input.length]
+  const title = input.title.trim()
+  const texts = talkSentences(splitUnits(input.text)).filter((text) => !point || !isFiller(text))
+  const units = scoreUnits(texts, point ? [...shapes, 'point'] : shapes)
+  const base = {
+    title: title || '会議まとめ',
+    dateline: formatJapaneseDate(input.date),
+    attendees: input.attendees.trim(),
+    target: length.target,
+    min: length.min,
+    max: length.max,
+    style: shapes[0] ?? 'memo',
+    length: input.length,
+    styleLabel:
+      styles
+        .filter((id) => !(input.length === 'point' && id === 'point'))
+        .map((id) => STYLES[id].label)
+        .join('、') || STYLES.point.label,
+    lengthLabel: length.label,
+  }
+  if (units.length === 0) {
+    return {
+      ...base,
+      headline: '',
+      blocks: [],
+      plain: '',
+      charCount: 0,
+      note: 'まとめられる文章がありません。録音するか、文字を貼り付けてください。',
+    }
+  }
+  const chrono = shapes.includes('timeline')
+  const fitted = fitUnits(units, chrono ? 'timeline' : point ? 'point' : (shapes[0] ?? 'memo'), title, length.max, length.min, length.target, {
+    draw: (list) => drawShapes(shapes, extras, list, title),
+    rank: !chrono && shapes.includes('fivew') ? fiveRank : undefined,
+    measure: input.length === 'a4' ? sheetCount : undefined,
+  })
+  let note = ''
+  if ((input.length === 'a4' ? sheetCount(fitted) : fitted.charCount) < length.min) {
+    note = '原稿が短いため、指定より短くなっています。話していないことは足していません。'
+  }
+  return {
+    ...base,
+    headline: fitted.headline,
+    blocks: fitted.blocks,
+    plain: fitted.plain,
+    charCount: fitted.charCount,
+    note,
+    title: title || fitted.headline || base.title,
+  }
+}
+
+function drawShapes(
+  shapes: StyleId[],
+  extras: StyleId[],
+  units: Unit[],
+  title: string,
+): { headline: string; blocks: SummaryBlock[]; plain: string; charCount: number } {
+  const has = (id: StyleId) => shapes.includes(id)
+  const chrono = has('timeline')
+  const gist = has('bullets') || has('titledList')
+  const record: StyleId[] = extras.includes('minutes') ? ['minutes'] : extras.includes('politics') ? ['politics'] : []
+  const sections = [...SECTION_SHAPES.filter(has), ...record]
+  let rest = [...units].sort((a, b) => a.index - b.index)
+  const blocks: SummaryBlock[] = []
+  if (has('lead')) {
+    const best = [...rest].sort(
+      (a, b) => Number(b.kind === 'decision') - Number(a.kind === 'decision') || b.score - a.score || a.index - b.index,
+    )[0]
+    const conclusion = best ? faithfulLine(best.text) : ''
+    if (best && conclusion) {
+      blocks.push({ heading: '結論', lines: [conclusion] })
+      rest = rest.filter((unit) => unit.index !== best.index)
+    }
+  }
+  const body: SummaryBlock[] = []
+  if (sections.length > 0) {
+    for (const id of sections) body.push(...sectionBlocks(id, rest, chrono))
+  } else if (chrono) {
+    body.push(...renderTimeline(rest).blocks)
+  } else if (has('lead')) {
+    const lines = clausesOf(rest)
+    if (lines.length > 0) body.push({ heading: '経緯', lines })
+  } else if (gist) {
+    const listed = renderBullets(rest, '').blocks
+    body.push(...(has('titledList') ? listed.map((block) => ({ ...block, heading: '' })) : listed))
+  } else {
+    const lines = rest.map((unit) => faithfulLine(unit.text)).filter((line) => line.length > 0)
+    if (lines.length > 0) body.push({ heading: has('titled') ? '' : '要点', lines })
+  }
+  blocks.push(...(gist && (sections.length > 0 || chrono || has('lead')) ? body.map(gistBlock) : body))
+  const titledShape = has('titled') || has('titledList') || has('flash')
+  const titledVoice = extras.includes('news') || extras.includes('politics')
+  let headline = titledShape || titledVoice ? titleCandidates(units)[0] || headlineOf(units) : ''
+  if (extras.includes('mail')) {
+    headline = title || headline || headlineOf(units)
+    blocks.unshift({ heading: '', lines: ['会議の要点を共有します。'] })
+    blocks.push({ heading: '', lines: ['以上です。'] })
+  }
+  return finish({ headline: units.length > 0 ? headline : '', blocks })
+}
+
+function sectionBlocks(id: StyleId, units: Unit[], chrono: boolean): SummaryBlock[] {
+  if (id === 'fivew') return renderFive(units, chrono).blocks
+  if (id === 'contrast') return renderContrast(units).blocks
+  if (id === 'todo') return renderTodo(units).blocks
+  if (id === 'flash') return renderFlash(units, chrono).blocks
+  if (id === 'minutes') return renderMinutes(chrono ? units : [...units].sort((a, b) => a.index - b.index)).blocks
+  if (id === 'politics') return renderPolitics(units).blocks
+  return renderReport(units).blocks
+}
+
+function gistBlock(block: SummaryBlock): SummaryBlock {
+  if (block.heading === '結論') return block
+  const lines = uniqueLines(
+    block.lines.flatMap((line) => {
+      const bits = line
+        .split(/(?<=[。！？!?])/)
+        .map((part) => part.trim())
+        .filter((part) => hasWords(part))
+        .flatMap((part) => gistLines(part))
+      return bits.length > 0 ? bits : [line]
+    }),
+  )
+  return { heading: block.heading, lines: lines.length > 0 ? lines : block.lines, list: true }
 }
 
 function summarizeShapes(input: SummarizeInput, shapes: StyleId[]): SummaryResult {
@@ -280,6 +417,40 @@ function splitUnits(text: string): string[] {
     }
   }
   return units.slice(0, 800)
+}
+
+const TALK_MARK = /^(?:決定事項|議題|報告|連絡|結論)(?:です)?$/
+
+function talkSentences(lines: string[]): string[] {
+  if (lines.length >= 3) return lines
+  const out: string[] = []
+  for (const line of lines) {
+    const sentences = line.split(/(?<=[。！？!?])/).map((bit) => bit.trim()).filter(hasWords)
+    if (sentences.length < 3) {
+      out.push(line)
+      continue
+    }
+    const nameOf = (sentence: string) => sentence.replace(/[。！？!?]$/, '').match(/^([一-龯々ァ-ヶー]{1,6})です$/)?.[1]
+    const names = sentences.map(nameOf)
+    let speaker = ''
+    let mark = ''
+    for (const sentence of sentences) {
+      const body = sentence.replace(/[。！？!?]$/, '')
+      const found = nameOf(sentence)
+      const name = found && names.filter((other) => other === found).length >= 2 ? found : undefined
+      if (TALK_MARK.test(body)) {
+        mark = `${body}。`
+        continue
+      }
+      if (name) {
+        speaker = name
+        continue
+      }
+      out.push(`${speaker ? `${speaker}：` : ''}${mark}${sentence}`)
+      mark = ''
+    }
+  }
+  return out.length > 0 ? out : lines
 }
 
 function hasWords(text: string): boolean {
@@ -412,17 +583,18 @@ function classify(text: string): Kind {
   return 'fact'
 }
 
-function scoreUnits(texts: string[], style: StyleId): Unit[] {
+function scoreUnits(texts: string[], style: StyleId | StyleId[]): Unit[] {
+  const styles = Array.isArray(style) ? style : [style]
   return texts.map((text, index) => {
     const kind = classify(text)
     let score = KIND_WEIGHT[kind]
-    if (style === 'todo' && (kind === 'action' || kind === 'schedule')) score += 5
-    if (style === 'contrast' && (kind === 'decision' || kind === 'issue')) score += 3
-    if (style === 'point') score += pointBonus(text, index, texts.length)
+    if (styles.includes('todo') && (kind === 'action' || kind === 'schedule')) score += 5
+    if (styles.includes('contrast') && (kind === 'decision' || kind === 'issue')) score += 3
+    if (styles.includes('point')) score += pointBonus(text, index, texts.length)
     if (/\d/.test(text)) score += 1
     if (/決定は|決定事項|保留/.test(text)) score += 2
     if (/重大|重要|渋滞|問題|危険|影響/.test(spokenBody(text))) score += 4
-    if (index >= texts.length - 2 && style !== 'timeline') score += 1
+    if (index >= texts.length - 2 && !styles.includes('timeline')) score += 1
     const len = charCount(text)
     if (len < 8) score -= 3
     if (len > 220) score -= 1
@@ -440,11 +612,23 @@ function fitUnits(
   max: number,
   min: number,
   target: number,
+  options: {
+    draw?: (units: Unit[]) => { headline: string; blocks: SummaryBlock[]; plain: string; charCount: number }
+    rank?: (units: Unit[]) => Unit[]
+    measure?: (body: { blocks: SummaryBlock[]; plain: string }) => number
+  } = {},
 ): { headline: string; blocks: SummaryBlock[]; plain: string; charCount: number } {
-  const ranked = style === 'timeline' ? spreadRank(units) : [...units].sort((a, b) => b.score - a.score || a.index - b.index)
+  const draw = options.draw ?? ((list: Unit[]) => render(style, list, title))
+  const measure = options.measure ?? ((body: { plain: string }) => charCount(body.plain))
+  const drawn = (list: Unit[]) => measure(draw(list))
+  const ranked = options.rank
+    ? options.rank(units)
+    : style === 'timeline'
+      ? spreadRank(units)
+      : [...units].sort((a, b) => b.score - a.score || a.index - b.index)
   let chosen: Unit[] = []
 
-  const over = (list: Unit[]) => renderedCount(style, list, title) > max
+  const over = (list: Unit[]) => drawn(list) > max
 
   for (const unit of ranked) {
     if (chosen.some((item) => tooSimilar(item.text, unit.text, max))) continue
@@ -452,25 +636,25 @@ function fitUnits(
     if (over(trial)) continue
     chosen.push(unit)
     if (style === 'point' && chosen.length >= 6) break
-    if (renderedCount(style, chosen, title) >= target) break
+    if (drawn(chosen) >= target) break
   }
 
   if (chosen.length === 0 && ranked[0]) {
-    chosen = [shrinkUnit(ranked[0], style, title, max)]
+    chosen = [shrinkUnit(ranked[0], draw, max)]
   }
 
-  if (renderedCount(style, chosen, title) < min) {
+  if (drawn(chosen) < min) {
     for (const unit of ranked) {
       if (chosen.some((item) => item.index === unit.index)) continue
       const trial = [...chosen, unit]
       if (over(trial)) continue
       chosen.push(unit)
-      if (renderedCount(style, chosen, title) >= min) break
+      if (drawn(chosen) >= min) break
     }
   }
 
-  if (renderedCount(style, chosen, title) < min) {
-    const room = max - renderedCount(style, chosen, title)
+  if (drawn(chosen) < min) {
+    const room = max - drawn(chosen)
     if (room >= 24) {
       for (const unit of ranked) {
         if (chosen.some((item) => item.index === unit.index)) continue
@@ -485,9 +669,9 @@ function fitUnits(
   }
 
   chosen.sort((a, b) => a.index - b.index)
-  let body = render(style, chosen, title)
+  let body = draw(chosen)
   let guard = 0
-  while (charCount(body.plain) > max && chosen.length > 1 && guard < 80) {
+  while (measure(body) > max && chosen.length > 1 && guard < 80) {
     guard += 1
     let low = 0
     for (let i = 1; i < chosen.length; i += 1) {
@@ -495,25 +679,35 @@ function fitUnits(
     }
     chosen.splice(low, 1)
     chosen.sort((a, b) => a.index - b.index)
-    body = render(style, chosen, title)
+    body = draw(chosen)
   }
 
-  if (charCount(body.plain) > max && chosen[0]) {
-    chosen[0] = shrinkUnit(chosen[0], style, title, max)
-    body = render(style, chosen, title)
+  if (measure(body) > max && chosen[0]) {
+    chosen[0] = shrinkUnit(chosen[0], draw, max)
+    body = draw(chosen)
   }
   if (charCount(body.plain) > max) body = forceTrim(body, max)
   return body
 }
 
-function shrinkUnit(unit: Unit, style: StyleId, title: string, max: number): Unit {
-  const empty = render(style, [], title)
-  const room = Math.max(20, max - charCount(empty.plain) - 8)
-  return { ...unit, text: trimToCount(ensurePeriod(unit.text), room) }
+const SHEET_ROW = 45
+const SHEET_ROWS = 38
+
+function sheetCount(body: { blocks: SummaryBlock[]; plain: string }): number {
+  const rows = body.blocks.reduce(
+    (sum, block) =>
+      sum +
+      (block.heading ? 1 : 0) +
+      block.lines.reduce((count, line) => count + Math.max(1, Math.ceil(charCount(line) / SHEET_ROW)), 0),
+    0,
+  )
+  return Math.max(charCount(body.plain), Math.ceil((rows * LENGTHS.a4.max) / SHEET_ROWS))
 }
 
-function renderedCount(style: StyleId, units: Unit[], title: string): number {
-  return charCount(render(style, units, title).plain)
+function shrinkUnit(unit: Unit, draw: (units: Unit[]) => { plain: string }, max: number): Unit {
+  const empty = draw([])
+  const room = Math.max(20, max - charCount(empty.plain) - 8)
+  return { ...unit, text: trimToCount(ensurePeriod(unit.text), room) }
 }
 
 function render(
@@ -937,8 +1131,8 @@ function closeAsSpoken(text: string, source: string): string {
   return ''
 }
 
-function renderFlash(units: Unit[]): { headline: string; blocks: SummaryBlock[] } {
-  const lines = clausesOf([...units].sort((a, b) => b.score - a.score || a.index - b.index))
+function renderFlash(units: Unit[], chrono = false): { headline: string; blocks: SummaryBlock[] } {
+  const lines = clausesOf([...units].sort((a, b) => (chrono ? 0 : b.score - a.score) || a.index - b.index))
   return {
     headline: titleCandidates(units)[0] || headlineOf(units),
     blocks: lines.length ? [{ heading: '分かっていること', lines, list: true }] : [],
@@ -987,28 +1181,89 @@ function renderTodo(units: Unit[]): { headline: string; blocks: SummaryBlock[] }
   return { headline: titleCandidates(units)[0] || headlineOf(units), blocks }
 }
 
-function renderFive(units: Unit[]): { headline: string; blocks: SummaryBlock[] } {
-  const order = ['何を', 'なぜ', 'いつ', 'どこで', 'どのように', '誰が'] as const
+const FIVE_ORDER = ['何を', 'なぜ', 'いつ', 'どこで', 'どのように', '誰が'] as const
+
+function fivePieces(unit: Unit): { text: string; kind: Kind }[] {
+  return spokenBody(unit.text)
+    .split(/[。！？!?]/)
+    .map((bit) => bit.trim())
+    .filter((text) => hasWords(text) && !/^(?:今日の会議は|本日は|会議は)?以上です$/.test(text))
+    .map((text) => ({ text, kind: unit.kind }))
+}
+
+const FIVE_WHEN = /(?:\d+月\d+日|\d+月|\d+日|再?来週|今週|来月|今月末|月末|明日|明後日)(?:\([月火水木金土日]\))?(?:の?(?:午前|午後)?\d+時(?:\d+分|半)?)?/
+const FIVE_WHERE = /([^、。]*?(?:会議室|本社|支社|支店|会場|店舗|相談室|納品先|オンライン|現地|工場|倉庫|東京|大阪|名古屋|福岡))で/
+const FIVE_HOW = /メール|電話|オンライン|書面|動画|実演|チャット|郵送|配布|手順書/
+
+function fiveFacts(text: string, kind: Kind): { slot: string; text: string }[] {
+  let rest = text.replace(/^(?:初めに|はじめに|まず|次に|その後|そのあと|最後に|また)、?/, '').trim()
+  if (/^(?:決定事項|議題|報告|連絡|以上)(?:です|でした)?$/.test(rest) || !hasWords(rest)) return []
+  const facts: { slot: string; text: string }[] = []
+  const take = (slot: string, piece: string, left: string) => {
+    if (charCount(left) < 4) return false
+    facts.push({ slot, text: piece })
+    rest = left
+    return true
+  }
+  const dates = [...rest.matchAll(new RegExp(FIVE_WHEN.source, 'g'))].filter((found) => /^[、に]/.test(rest.slice((found.index ?? 0) + found[0].length)))
+  const dated = dates.map((found, i) => {
+    const after = rest
+      .slice((found.index ?? 0) + found[0].length, dates[i + 1]?.index ?? rest.length)
+      .split(/(?<=[しりてきがけ]|ます|です)、/)[0]
+    const moved = /^、?に(?:延期|変更)/.test(after) && !/せず|しない|しません|ではなく|見送/.test(after)
+    const dropped = /せず|しない|しません|ではなく|中止|見送|予定でした|でしたが|だったが|延期|変更/.test(after) || /(?:予定|つもり)[^、]*が$/.test(after)
+    return { found, moved, ok: /^[、に]/.test(after) && (moved || !dropped) }
+  })
+  const when = (dated.find((date) => date.moved) ?? dated.find((date) => date.ok))?.found
+  if (when && when.index !== undefined) {
+    const left = (rest.slice(0, when.index) + rest.slice(when.index + when[0].length).replace(/^[、に]+/, '')).trim()
+    take('いつ', when[0], left)
+  }
+  const why = rest.match(/^(.+?(?:ため|ので))、?(.+)$/)
+  if (why && charCount(why[1]) >= 4) take('なぜ', why[1], why[2])
+  const where = rest.match(FIVE_WHERE)
+  if (where && where.index !== undefined) {
+    take('どこで', where[1].replace(/^[、\s]+/, ''), (rest.slice(0, where.index) + rest.slice(where.index + where[0].length)).replace(/^[、\s]+/, ''))
+  }
+  const slot = facts.length > 0 && FIVE_HOW.test(rest) ? 'どのように' : fiveSlot(rest, kind)
+  facts.push({ slot: slot === '何を' && FIVE_HOW.test(rest) && !/円/.test(rest) ? 'どのように' : slot, text: rest })
+  return facts
+}
+
+function fiveRank(units: Unit[]): Unit[] {
+  const ranked = [...units].sort((a, b) => b.score - a.score || a.index - b.index)
+  const first: Unit[] = []
+  for (const slot of FIVE_ORDER) {
+    const found = ranked.find(
+      (unit) => !first.includes(unit) && fivePieces(unit).some((piece) => fiveFacts(piece.text, piece.kind).some((fact) => fact.slot === slot)),
+    )
+    if (found) first.push(found)
+  }
+  return [...first, ...ranked.filter((unit) => !first.includes(unit))]
+}
+
+function renderFive(units: Unit[], chrono = false): { headline: string; blocks: SummaryBlock[] } {
+  const order = FIVE_ORDER
   const buckets = new Map<string, string[]>()
   const pieces: { text: string; kind: Kind }[] = []
   const seen = new Set<string>()
-  const ranked = [...units].sort((a, b) => b.score - a.score || a.index - b.index)
+  const ranked = [...units].sort((a, b) => (chrono ? 0 : b.score - a.score) || a.index - b.index)
   for (const unit of ranked) {
-    for (const bit of spokenBody(unit.text).split(/[。！？!?]/)) {
-      const text = bit.trim()
-      if (charCount(text) < 6 || seen.has(text)) continue
-      seen.add(text)
-      pieces.push({ text, kind: unit.kind })
+    for (const piece of fivePieces(unit)) {
+      if (seen.has(piece.text)) continue
+      seen.add(piece.text)
+      pieces.push(piece)
     }
   }
   for (const piece of pieces) {
-    const slot = fiveSlot(piece.text, piece.kind)
-    const list = buckets.get(slot) ?? []
-    list.push(ensurePeriod(piece.text))
-    buckets.set(slot, list)
+    for (const fact of fiveFacts(piece.text, piece.kind)) {
+      const list = buckets.get(fact.slot) ?? []
+      list.push(ensurePeriod(fact.text))
+      buckets.set(fact.slot, list)
+    }
   }
   const loose: Record<(typeof order)[number], RegExp> = {
-    誰が: /担当は|担当の/,
+    誰が: /担当は|担当の|が担当|私が|と一緒に/,
     どこで: /場所は|会議室|本社会議室|会場/,
     いつ: /次回は|期限|出荷|入庫/,
     なぜ: /赤字|薄い|厳しい|保留|分かれ|難しい/,
@@ -1023,10 +1278,9 @@ function renderFive(units: Unit[]): { headline: string; blocks: SummaryBlock[] }
   }
   const blocks: SummaryBlock[] = []
   for (const heading of order) {
-    const lines = uniqueLines(buckets.get(heading) ?? []).sort(
-      (a, b) => Number(loose[heading].test(b)) - Number(loose[heading].test(a)),
-    )
-    if (lines.length > 0) blocks.push({ heading, lines, list: true })
+    const found = uniqueLines(buckets.get(heading) ?? [], heading === 'いつ' ? 1 : 6)
+    const lines = chrono ? found : found.sort((a, b) => Number(loose[heading].test(b)) - Number(loose[heading].test(a)))
+    blocks.push({ heading, lines: lines.length > 0 ? lines : ['（記載なし）'], list: true })
   }
   return { headline: titleCandidates(units)[0] || headlineOf(units), blocks }
 }
@@ -1067,12 +1321,12 @@ function faithfulLine(text: string): string {
   return ensurePeriod(spoken)
 }
 
-function uniqueLines(lines: string[]): string[] {
+function uniqueLines(lines: string[], min = 6): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   for (const line of lines) {
     const text = line.trim()
-    if (charCount(text) < 6 || seen.has(text)) continue
+    if (charCount(text) < min || seen.has(text)) continue
     seen.add(text)
     out.push(text)
   }
@@ -1142,7 +1396,7 @@ function clauseScore(text: string, kind?: Kind): number {
 
 function fiveSlot(body: string, kind: Kind): string {
   if (/場所は|本社会議室|会議室|会場|相談室|納品先|各店/.test(body)) return 'どこで'
-  if (/担当は|担当の/.test(body)) return '誰が'
+  if (/担当は|担当の|が担当|私が|と一緒に/.test(body)) return '誰が'
   if (/注釈に|共有フォルダへ|A4で|明記|置きます/.test(body)) return 'どのように'
   if (/近づきます|かかります|厳しい|保留|決めません|重大|渋滞|赤字|分かれ|薄い/.test(body)) return 'なぜ'
   if (!/円/.test(body) && /(次回は|出荷|入庫|期限|まで)/.test(body) && /\d+月|\d+日|来週|次回/.test(body)) return 'いつ'

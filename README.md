@@ -24,3 +24,9 @@ npm test
 npm run dev
 npm run build
 ```
+
+## 公開とログイン
+
+`npm run build` で作った `dist/` の中身を、公開するフォルダにそのまま置きます。`.htaccess` がすべてのアクセスを `gate.php` に通し、ログインしていなければ `login.html` を出します。
+
+IDとパスワードは、ドメインのフォルダの外（`public_html` の2つ上）の `<フォルダ名>.htpasswd` に `ID:ハッシュ` の形で1行ずつ置きます。ハッシュは `$apr1$`（htpasswd）と `password_hash()` のどちらでも使えます。既存の行は消さずに追記します。このファイルはコミットしません。
