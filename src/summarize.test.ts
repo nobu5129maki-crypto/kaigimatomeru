@@ -231,7 +231,8 @@ describe('まとめ', () => {
         })
         expect(doc.charCount, `${length}/${style}\n${doc.plain}`).toBeLessThanOrEqual(doc.max)
         expect(doc.charCount, `${length}/${style}`).toBeGreaterThan(0)
-        if (doc.charCount < doc.min) {
+        const sheetFull = length === 'a4' && doc.blocks.some((block) => block.list)
+        if (doc.charCount < doc.min && !sheetFull) {
           expect(doc.note, `${length}/${style} ${doc.charCount}`).toContain('短い')
         }
         for (const n of digitsOf(doc.plain)) {
@@ -615,15 +616,42 @@ describe('まとめ', () => {
     })
     expect(doc.charCount).toBeLessThanOrEqual(doc.max)
     expect(doc.charCount).toBeGreaterThan(0)
-    expect(doc.blocks).toHaveLength(1)
-    expect(doc.blocks[0]?.heading).toBe('要点')
-    expect(doc.blocks[0]?.list).toBe(true)
+    expect(doc.blocks[0]?.heading).toBe('決定事項')
+    expect(doc.blocks.map((block) => block.heading)).toContain('宿題')
+    expect(doc.blocks.every((block) => block.list)).toBe(true)
     expect(doc.headline.length).toBeGreaterThan(0)
     expect(doc.styleLabel).toContain('箇条書き')
     expect(doc.styleLabel).toContain('新聞記事')
     expect(doc.styleLabel).toContain('議事録')
     expect(doc.plain).not.toContain('箇条書き')
     expect(doc.plain).toContain('980')
+  })
+
+  it('短い発言だけでも5W1Hの見出しを残す', () => {
+    const base = () => ({ text: SAMPLE_TRANSCRIPT, title: '', date: SAMPLE_DATE, attendees: '' })
+    const short = summarize({ ...base(), text: '会場は本社。', length: 'c400', style: 'fivew', styles: ['fivew'] })
+    expect(short.blocks.map((block) => block.heading)).toEqual(['何を', 'なぜ', 'いつ', 'どこで', 'どのように', '誰が'])
+    expect(short.blocks[3]?.lines).toEqual(['会場は本社。'])
+    const lead = summarize({
+      ...base(),
+      text: '価格は1,080円に決定しました。',
+      length: 'c400',
+      style: 'lead',
+      styles: ['lead', 'fivew'],
+    })
+    expect(lead.blocks.map((block) => block.heading)).toEqual(['結論', '何を', 'なぜ', 'いつ', 'どこで', 'どのように', '誰が'])
+  })
+
+  it('A4用紙一枚の箇条書きは一枚に収まる行数にする', () => {
+    const base = () => ({ text: SAMPLE_TRANSCRIPT, title: '', date: SAMPLE_DATE, attendees: '' })
+    const doc = summarize({ ...base(), length: 'a4', style: 'bullets', styles: ['bullets'] })
+    const rows = doc.blocks.reduce(
+      (sum, block) => sum + (block.heading ? 1 : 0) + block.lines.reduce((n, line) => n + Math.ceil(line.length / 45), 0),
+      0,
+    )
+    expect(rows).toBeLessThanOrEqual(38)
+    expect(doc.plain).toContain('980')
+    expect(doc.note).toBe('')
   })
 
   it('要点の長さでも、選んだ形と調子を同じ原稿に入れる', () => {
@@ -654,7 +682,8 @@ describe('まとめ', () => {
       styles: ['bullets', 'news', 'minutes'],
       speakers: true,
     })
-    expect(doc.blocks).toHaveLength(1)
+    expect(doc.blocks[0]?.heading).toBe('決定事項')
+    expect(doc.blocks).toHaveLength(2)
     expect(doc.plain).toContain('佐藤：')
     expect(doc.plain).toContain('田中：')
     expect(doc.plain).toContain('980')

@@ -242,9 +242,10 @@ function summarizeShaped(input: SummarizeInput, styles: StyleId[]): SummaryResul
   const fitted = fitUnits(units, chrono ? 'timeline' : point ? 'point' : (shapes[0] ?? 'memo'), title, length.max, length.min, length.target, {
     draw: (list) => drawShapes(shapes, extras, list, title),
     rank: !chrono && shapes.includes('fivew') ? fiveRank : undefined,
+    measure: input.length === 'a4' ? sheetCount : undefined,
   })
   let note = ''
-  if (fitted.charCount < length.min) {
+  if ((input.length === 'a4' ? sheetCount(fitted) : fitted.charCount) < length.min) {
     note = '原稿が短いため、指定より短くなっています。話していないことは足していません。'
   }
   return {
@@ -267,7 +268,7 @@ function drawShapes(
   const has = (id: StyleId) => shapes.includes(id)
   const chrono = has('timeline')
   const gist = has('bullets') || has('titledList')
-  const sections = SECTION_SHAPES.filter(has)
+  const sections = [...SECTION_SHAPES.filter(has), ...extras.filter((id) => id === 'minutes' || id === 'politics')]
   let rest = [...units].sort((a, b) => a.index - b.index)
   const blocks: SummaryBlock[] = []
   if (has('lead')) {
@@ -312,6 +313,8 @@ function sectionBlocks(id: StyleId, units: Unit[], chrono: boolean): SummaryBloc
   if (id === 'contrast') return renderContrast(units).blocks
   if (id === 'todo') return renderTodo(units).blocks
   if (id === 'flash') return renderFlash(units, chrono).blocks
+  if (id === 'minutes') return renderMinutes(chrono ? units : [...units].sort((a, b) => a.index - b.index)).blocks
+  if (id === 'politics') return renderPolitics(units).blocks
   return renderReport(units).blocks
 }
 
@@ -577,10 +580,12 @@ function fitUnits(
   options: {
     draw?: (units: Unit[]) => { headline: string; blocks: SummaryBlock[]; plain: string; charCount: number }
     rank?: (units: Unit[]) => Unit[]
+    measure?: (body: { blocks: SummaryBlock[]; plain: string }) => number
   } = {},
 ): { headline: string; blocks: SummaryBlock[]; plain: string; charCount: number } {
   const draw = options.draw ?? ((list: Unit[]) => render(style, list, title))
-  const drawn = (list: Unit[]) => charCount(draw(list).plain)
+  const measure = options.measure ?? ((body: { plain: string }) => charCount(body.plain))
+  const drawn = (list: Unit[]) => measure(draw(list))
   const ranked = options.rank
     ? options.rank(units)
     : style === 'timeline'
@@ -631,7 +636,7 @@ function fitUnits(
   chosen.sort((a, b) => a.index - b.index)
   let body = draw(chosen)
   let guard = 0
-  while (charCount(body.plain) > max && chosen.length > 1 && guard < 80) {
+  while (measure(body) > max && chosen.length > 1 && guard < 80) {
     guard += 1
     let low = 0
     for (let i = 1; i < chosen.length; i += 1) {
@@ -642,12 +647,26 @@ function fitUnits(
     body = draw(chosen)
   }
 
-  if (charCount(body.plain) > max && chosen[0]) {
+  if (measure(body) > max && chosen[0]) {
     chosen[0] = shrinkUnit(chosen[0], draw, max)
     body = draw(chosen)
   }
   if (charCount(body.plain) > max) body = forceTrim(body, max)
   return body
+}
+
+const SHEET_ROW = 45
+const SHEET_ROWS = 38
+
+function sheetCount(body: { blocks: SummaryBlock[]; plain: string }): number {
+  const rows = body.blocks.reduce(
+    (sum, block) =>
+      sum +
+      (block.heading ? 1 : 0) +
+      block.lines.reduce((count, line) => count + Math.max(1, Math.ceil(charCount(line) / SHEET_ROW)), 0),
+    0,
+  )
+  return Math.max(charCount(body.plain), Math.ceil((rows * LENGTHS.a4.max) / SHEET_ROWS))
 }
 
 function shrinkUnit(unit: Unit, draw: (units: Unit[]) => { plain: string }, max: number): Unit {
@@ -1133,7 +1152,7 @@ function fivePieces(unit: Unit): { text: string; kind: Kind }[] {
   return spokenBody(unit.text)
     .split(/[。！？!?]/)
     .map((bit) => bit.trim())
-    .filter((text) => charCount(text) >= 6 && !/^(?:今日の会議は|本日は|会議は)?以上です$/.test(text))
+    .filter((text) => hasWords(text) && !/^(?:今日の会議は|本日は|会議は)?以上です$/.test(text))
     .map((text) => ({ text, kind: unit.kind }))
 }
 
@@ -1183,7 +1202,6 @@ function renderFive(units: Unit[], chrono = false): { headline: string; blocks: 
     buckets.set(slot, [ensurePeriod(found.text)])
   }
   const blocks: SummaryBlock[] = []
-  if (pieces.length === 0) return { headline: '', blocks }
   for (const heading of order) {
     const found = uniqueLines(buckets.get(heading) ?? [])
     const lines = chrono ? found : found.sort((a, b) => Number(loose[heading].test(b)) - Number(loose[heading].test(a)))
