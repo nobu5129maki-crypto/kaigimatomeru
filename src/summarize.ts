@@ -430,11 +430,14 @@ function talkSentences(lines: string[]): string[] {
       out.push(line)
       continue
     }
+    const nameOf = (sentence: string) => sentence.replace(/[。！？!?]$/, '').match(/^([一-龯々ァ-ヶー]{1,6})です$/)?.[1]
+    const names = sentences.map(nameOf)
     let speaker = ''
     let mark = ''
     for (const sentence of sentences) {
       const body = sentence.replace(/[。！？!?]$/, '')
-      const name = body.match(/^([^\s、。：:]{1,6})です$/)?.[1]
+      const found = nameOf(sentence)
+      const name = found && names.filter((other) => other === found).length >= 2 ? found : undefined
       if (TALK_MARK.test(body)) {
         mark = `${body}。`
         continue

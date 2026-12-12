@@ -667,6 +667,17 @@ describe('まとめ', () => {
     expect(lead[0].lines.join('')).toContain('私が担当')
   })
 
+  it('一行の原稿でも、短い事実文や中止した日付を取りこぼさない', () => {
+    const run = (text: string, styles: StyleId[]) =>
+      summarize({ title: '', date: SAMPLE_DATE, attendees: '', text, length: 'c200', style: styles[0], styles })
+    const facts = run('受付は午後です。会場は本社です。資料をメールで配布します。', ['timeline']).plain
+    expect(facts).toContain('受付は午後')
+    expect(facts).toContain('会場は本社')
+    const five = run('田中です。7月10日には開催せず、7月17日に開催します。田中です。会場は本社です。資料は後で配ります。', ['fivew'])
+    const when = five.blocks.find((block) => block.heading === 'いつ')?.lines.join('') ?? ''
+    expect(when).not.toBe('7月10日。')
+  })
+
   it('短い発言だけでも5W1Hの見出しを残す', () => {
     const base = () => ({ text: SAMPLE_TRANSCRIPT, title: '', date: SAMPLE_DATE, attendees: '' })
     const short = summarize({ ...base(), text: '会場は本社。', length: 'c400', style: 'fivew', styles: ['fivew'] })
