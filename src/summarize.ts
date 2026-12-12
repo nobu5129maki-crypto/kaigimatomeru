@@ -1203,7 +1203,7 @@ function fiveFacts(text: string, kind: Kind): { slot: string; text: string }[] {
     return true
   }
   const when = rest.match(FIVE_WHEN)
-  if (when && when.index !== undefined && /^[、に]/.test(rest.slice(when.index + when[0].length))) {
+  if (when && when.index !== undefined && /^[、に]/.test(rest.slice(when.index + when[0].length)) && !/せず|しない|しません|ではなく|中止|延期|見送/.test(rest)) {
     const left = (rest.slice(0, when.index) + rest.slice(when.index + when[0].length).replace(/^[、に]+/, '')).trim()
     take('いつ', when[0], left)
   }
