@@ -1205,8 +1205,12 @@ function fiveFacts(text: string, kind: Kind): { slot: string; text: string }[] {
     rest = left
     return true
   }
-  const when = rest.match(FIVE_WHEN)
-  if (when && when.index !== undefined && /^[、に]/.test(rest.slice(when.index + when[0].length)) && !/せず|しない|しません|ではなく|中止|延期|見送/.test(rest)) {
+  const when = [...rest.matchAll(new RegExp(FIVE_WHEN.source, 'g'))].find((found) => {
+    const after = rest.slice((found.index ?? 0) + found[0].length)
+    if (!/^[、に]/.test(after)) return false
+    return /^に延期/.test(after) || !/せず|しない|しません|ではなく|中止|延期|見送/.test(after.replace(/^、/, '').split('、')[0])
+  })
+  if (when && when.index !== undefined) {
     const left = (rest.slice(0, when.index) + rest.slice(when.index + when[0].length).replace(/^[、に]+/, '')).trim()
     take('いつ', when[0], left)
   }

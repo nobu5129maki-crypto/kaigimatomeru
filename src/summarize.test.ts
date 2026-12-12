@@ -675,7 +675,9 @@ describe('まとめ', () => {
     expect(facts).toContain('会場は本社')
     const five = run('田中です。7月10日には開催せず、7月17日に開催します。田中です。会場は本社です。資料は後で配ります。', ['fivew'])
     const when = five.blocks.find((block) => block.heading === 'いつ')?.lines.join('') ?? ''
-    expect(when).not.toBe('7月10日。')
+    expect(when).toBe('7月17日。')
+    const moved = run('田中です。説明会は7月17日に延期します。田中です。資料は後で配ります。', ['fivew'])
+    expect(moved.blocks.find((block) => block.heading === 'いつ')?.lines).toEqual(['7月17日。'])
   })
 
   it('短い発言だけでも5W1Hの見出しを残す', () => {
