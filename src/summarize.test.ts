@@ -366,7 +366,13 @@ describe('まとめ', () => {
     })
     expect(doc.blocks.map((block) => block.heading)).toEqual(['何を', 'なぜ', 'いつ', 'どこで', 'どのように', '誰が'])
     for (const block of doc.blocks) {
-      const at = block.lines.filter((line) => line !== '（記載なし）').map((line) => SAMPLE_TRANSCRIPT.indexOf(line.replace(/。$/, '')))
+      const at = block.lines
+        .filter((line) => line !== '（記載なし）')
+        .map((line) => {
+          const body = line.replace(/。$/, '')
+          const whole = SAMPLE_TRANSCRIPT.indexOf(body)
+          return whole >= 0 ? whole : SAMPLE_TRANSCRIPT.indexOf(body.slice(-6))
+        })
       expect([...at].sort((a, b) => a - b), block.heading).toEqual(at)
     }
   })
@@ -640,6 +646,25 @@ describe('まとめ', () => {
     const headings = doc.blocks.map((block) => block.heading)
     expect(new Set(headings).size).toBe(headings.length)
     expect(headings[0]).toBe('決定事項')
+  })
+
+  it('改行のない音声の原稿でも、5W1H・時系列・結論を文ごとに分ける', () => {
+    const text =
+      '田中です。初めに、7月10日、東京の本社会議室で説明会を行います。佐藤です。次に、新人が申請手順を覚えるため、実演を取り入れます。田中です。その後、資料をメールで配布します。佐藤です。決定事項です。説明会の運営は私が担当します。'
+    const run = (styles: StyleId[]) => summarize({ title: '', date: SAMPLE_DATE, attendees: '', text, length: 'c200', style: styles[0], styles })
+    const five = Object.fromEntries(run(['fivew']).blocks.map((block) => [block.heading, block.lines.join('')]))
+    expect(five['いつ']).toContain('7月10日')
+    expect(five['どこで']).toContain('東京の本社会議室')
+    expect(five['なぜ']).toContain('覚えるため')
+    expect(five['どのように']).toContain('メールで配布')
+    expect(five['誰が']).toContain('私が担当')
+    expect(five['何を']).toContain('説明会を行います')
+    const line = run(['timeline']).blocks.flatMap((block) => block.lines)
+    expect(line.length).toBeGreaterThanOrEqual(4)
+    expect(line[0]).toContain('7月10日')
+    const lead = run(['lead']).blocks
+    expect(lead.map((block) => block.heading)).toEqual(['結論', '経緯'])
+    expect(lead[0].lines.join('')).toContain('私が担当')
   })
 
   it('短い発言だけでも5W1Hの見出しを残す', () => {

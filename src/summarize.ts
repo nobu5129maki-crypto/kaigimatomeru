@@ -210,7 +210,7 @@ function summarizeShaped(input: SummarizeInput, styles: StyleId[]): SummaryResul
   const point = input.length === 'point' || extras.includes('point')
   const length = LENGTHS[input.length]
   const title = input.title.trim()
-  const texts = splitUnits(input.text).filter((text) => !point || !isFiller(text))
+  const texts = talkSentences(splitUnits(input.text)).filter((text) => !point || !isFiller(text))
   const units = scoreUnits(texts, point ? [...shapes, 'point'] : shapes)
   const base = {
     title: title || '会議まとめ',
@@ -417,6 +417,37 @@ function splitUnits(text: string): string[] {
     }
   }
   return units.slice(0, 800)
+}
+
+const TALK_MARK = /^(?:決定事項|議題|報告|連絡|結論)(?:です)?$/
+
+function talkSentences(lines: string[]): string[] {
+  if (lines.length >= 3) return lines
+  const out: string[] = []
+  for (const line of lines) {
+    const sentences = line.split(/(?<=[。！？!?])/).map((bit) => bit.trim()).filter(hasWords)
+    if (sentences.length < 3) {
+      out.push(line)
+      continue
+    }
+    let speaker = ''
+    let mark = ''
+    for (const sentence of sentences) {
+      const body = sentence.replace(/[。！？!?]$/, '')
+      const name = body.match(/^([^\s、。：:]{1,6})です$/)?.[1]
+      if (TALK_MARK.test(body)) {
+        mark = `${body}。`
+        continue
+      }
+      if (name) {
+        speaker = name
+        continue
+      }
+      out.push(`${speaker ? `${speaker}：` : ''}${mark}${sentence}`)
+      mark = ''
+    }
+  }
+  return out.length > 0 ? out : lines
 }
 
 function hasWords(text: string): boolean {
@@ -1157,12 +1188,42 @@ function fivePieces(unit: Unit): { text: string; kind: Kind }[] {
     .map((text) => ({ text, kind: unit.kind }))
 }
 
+const FIVE_WHEN = /(?:\d+月\d+日|\d+月|\d+日|再?来週|今週|来月|今月末|月末|明日|明後日)(?:\([月火水木金土日]\))?(?:の?(?:午前|午後)?\d+時(?:\d+分|半)?)?/
+const FIVE_WHERE = /([^、。]*?(?:会議室|本社|支社|支店|会場|店舗|相談室|納品先|オンライン|現地|工場|倉庫|東京|大阪|名古屋|福岡))で/
+const FIVE_HOW = /メール|電話|オンライン|書面|動画|実演|チャット|郵送|配布|手順書/
+
+function fiveFacts(text: string, kind: Kind): { slot: string; text: string }[] {
+  let rest = text.replace(/^(?:初めに|はじめに|まず|次に|その後|そのあと|最後に|また)、?/, '').trim()
+  if (/^(?:決定事項|議題|報告|連絡|以上)(?:です|でした)?$/.test(rest) || !hasWords(rest)) return []
+  const facts: { slot: string; text: string }[] = []
+  const take = (slot: string, piece: string, left: string) => {
+    if (charCount(left) < 4) return false
+    facts.push({ slot, text: piece })
+    rest = left
+    return true
+  }
+  const when = rest.match(FIVE_WHEN)
+  if (when && when.index !== undefined && /^[、に]/.test(rest.slice(when.index + when[0].length))) {
+    const left = (rest.slice(0, when.index) + rest.slice(when.index + when[0].length).replace(/^[、に]+/, '')).trim()
+    take('いつ', when[0], left)
+  }
+  const why = rest.match(/^(.+?(?:ため|ので))、?(.+)$/)
+  if (why && charCount(why[1]) >= 4) take('なぜ', why[1], why[2])
+  const where = rest.match(FIVE_WHERE)
+  if (where && where.index !== undefined) {
+    take('どこで', where[1].replace(/^[、\s]+/, ''), (rest.slice(0, where.index) + rest.slice(where.index + where[0].length)).replace(/^[、\s]+/, ''))
+  }
+  const slot = facts.length > 0 && FIVE_HOW.test(rest) ? 'どのように' : fiveSlot(rest, kind)
+  facts.push({ slot: slot === '何を' && FIVE_HOW.test(rest) && !/円/.test(rest) ? 'どのように' : slot, text: rest })
+  return facts
+}
+
 function fiveRank(units: Unit[]): Unit[] {
   const ranked = [...units].sort((a, b) => b.score - a.score || a.index - b.index)
   const first: Unit[] = []
   for (const slot of FIVE_ORDER) {
     const found = ranked.find(
-      (unit) => !first.includes(unit) && fivePieces(unit).some((piece) => fiveSlot(piece.text, piece.kind) === slot),
+      (unit) => !first.includes(unit) && fivePieces(unit).some((piece) => fiveFacts(piece.text, piece.kind).some((fact) => fact.slot === slot)),
     )
     if (found) first.push(found)
   }
@@ -1183,10 +1244,11 @@ function renderFive(units: Unit[], chrono = false): { headline: string; blocks: 
     }
   }
   for (const piece of pieces) {
-    const slot = fiveSlot(piece.text, piece.kind)
-    const list = buckets.get(slot) ?? []
-    list.push(ensurePeriod(piece.text))
-    buckets.set(slot, list)
+    for (const fact of fiveFacts(piece.text, piece.kind)) {
+      const list = buckets.get(fact.slot) ?? []
+      list.push(ensurePeriod(fact.text))
+      buckets.set(fact.slot, list)
+    }
   }
   const loose: Record<(typeof order)[number], RegExp> = {
     誰が: /担当は|担当の|が担当|私が|と一緒に/,
