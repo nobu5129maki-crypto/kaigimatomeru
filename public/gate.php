@@ -46,7 +46,7 @@ function startSession(): void
     session_set_cookie_params([
         'lifetime' => SESSION_DAYS * 86400,
         'path' => basePath(),
-        'secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
+        'secure' => isSecure(),
         'httponly' => true,
         'samesite' => 'Lax',
     ]);
@@ -152,6 +152,19 @@ function loginPage(): void
     readfile(__DIR__ . '/login.html');
 }
 
+function isSecure(): bool
+{
+    return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'
+        || ($_SERVER['SERVER_PORT'] ?? '') === '443';
+}
+
+$host = $_SERVER['HTTP_HOST'] ?? '';
+if (!isSecure() && $host !== '' && !preg_match('/^(localhost|127\.0\.0\.1)(:\d+)?$/', $host)) {
+    header('Location: https://' . $host . ($_SERVER['REQUEST_URI'] ?? '/'), true, 301);
+    exit;
+}
+
 startSession();
 $rel = requestedPath();
 $method = $_SERVER['REQUEST_METHOD'] ?? 'GET';
@@ -179,4 +192,4 @@ if (!is_string($user) || !array_key_exists($user, loadUsers())) {
     exit;
 }
 session_write_close();
-serveFile($rel);
+serveFile($rel === 'login.html' ? 'index.html' : $rel);
