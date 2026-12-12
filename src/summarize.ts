@@ -268,7 +268,8 @@ function drawShapes(
   const has = (id: StyleId) => shapes.includes(id)
   const chrono = has('timeline')
   const gist = has('bullets') || has('titledList')
-  const sections = [...SECTION_SHAPES.filter(has), ...extras.filter((id) => id === 'minutes' || id === 'politics')]
+  const record: StyleId[] = extras.includes('minutes') ? ['minutes'] : extras.includes('politics') ? ['politics'] : []
+  const sections = [...SECTION_SHAPES.filter(has), ...record]
   let rest = [...units].sort((a, b) => a.index - b.index)
   const blocks: SummaryBlock[] = []
   if (has('lead')) {

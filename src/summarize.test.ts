@@ -627,6 +627,21 @@ describe('まとめ', () => {
     expect(doc.plain).toContain('980')
   })
 
+  it('政治記者風と議事録を重ねても区分を二重にしない', () => {
+    const doc = summarize({
+      text: SAMPLE_TRANSCRIPT,
+      title: '',
+      date: SAMPLE_DATE,
+      attendees: '',
+      length: 'c800',
+      style: 'bullets',
+      styles: ['bullets', 'politics', 'minutes'],
+    })
+    const headings = doc.blocks.map((block) => block.heading)
+    expect(new Set(headings).size).toBe(headings.length)
+    expect(headings[0]).toBe('決定事項')
+  })
+
   it('短い発言だけでも5W1Hの見出しを残す', () => {
     const base = () => ({ text: SAMPLE_TRANSCRIPT, title: '', date: SAMPLE_DATE, attendees: '' })
     const short = summarize({ ...base(), text: '会場は本社。', length: 'c400', style: 'fivew', styles: ['fivew'] })
