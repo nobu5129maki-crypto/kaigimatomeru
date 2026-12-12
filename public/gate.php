@@ -155,7 +155,6 @@ function loginPage(): void
 function isSecure(): bool
 {
     return (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
-        || strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'
         || ($_SERVER['SERVER_PORT'] ?? '') === '443';
 }
 
