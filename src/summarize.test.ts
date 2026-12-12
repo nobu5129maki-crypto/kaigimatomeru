@@ -678,6 +678,14 @@ describe('まとめ', () => {
     expect(when).toBe('7月17日。')
     const moved = run('田中です。説明会は7月17日に延期します。田中です。資料は後で配ります。', ['fivew'])
     expect(moved.blocks.find((block) => block.heading === 'いつ')?.lines).toEqual(['7月17日。'])
+    for (const [text, date] of [
+      ['7月10日に開催予定でしたが、7月17日に延期します。', '7月17日。'],
+      ['7月10日には、開催せず、7月17日に開催します。', '7月17日。'],
+      ['7月10日に延期せず、予定どおり7月3日に開催します。', '7月3日。'],
+    ]) {
+      const result = run(`田中です。${text}田中です。資料は後で配ります。`, ['fivew'])
+      expect(result.blocks.find((block) => block.heading === 'いつ')?.lines).toEqual([date])
+    }
   })
 
   it('短い発言だけでも5W1Hの見出しを残す', () => {

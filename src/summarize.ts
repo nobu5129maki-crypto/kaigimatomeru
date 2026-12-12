@@ -1205,11 +1205,14 @@ function fiveFacts(text: string, kind: Kind): { slot: string; text: string }[] {
     rest = left
     return true
   }
-  const when = [...rest.matchAll(new RegExp(FIVE_WHEN.source, 'g'))].find((found) => {
-    const after = rest.slice((found.index ?? 0) + found[0].length)
-    if (!/^[、に]/.test(after)) return false
-    return /^に延期/.test(after) || !/せず|しない|しません|ではなく|中止|延期|見送/.test(after.replace(/^、/, '').split('、')[0])
+  const dates = [...rest.matchAll(new RegExp(FIVE_WHEN.source, 'g'))]
+  const dated = dates.map((found, i) => {
+    const after = rest.slice((found.index ?? 0) + found[0].length, dates[i + 1]?.index ?? rest.length)
+    const moved = /^、?に(?:延期|変更)/.test(after) && !/せず|しない|しません|ではなく|見送/.test(after)
+    const dropped = /せず|しない|しません|ではなく|中止|見送|予定でした|でしたが|だったが|延期|変更/.test(after)
+    return { found, moved, ok: /^[、に]/.test(after) && (moved || !dropped) }
   })
+  const when = (dated.find((date) => date.moved) ?? dated.find((date) => date.ok))?.found
   if (when && when.index !== undefined) {
     const left = (rest.slice(0, when.index) + rest.slice(when.index + when[0].length).replace(/^[、に]+/, '')).trim()
     take('いつ', when[0], left)
@@ -1273,7 +1276,7 @@ function renderFive(units: Unit[], chrono = false): { headline: string; blocks: 
   }
   const blocks: SummaryBlock[] = []
   for (const heading of order) {
-    const found = uniqueLines(buckets.get(heading) ?? [])
+    const found = uniqueLines(buckets.get(heading) ?? [], heading === 'いつ' ? 1 : 6)
     const lines = chrono ? found : found.sort((a, b) => Number(loose[heading].test(b)) - Number(loose[heading].test(a)))
     blocks.push({ heading, lines: lines.length > 0 ? lines : ['（記載なし）'], list: true })
   }
@@ -1316,12 +1319,12 @@ function faithfulLine(text: string): string {
   return ensurePeriod(spoken)
 }
 
-function uniqueLines(lines: string[]): string[] {
+function uniqueLines(lines: string[], min = 6): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   for (const line of lines) {
     const text = line.trim()
-    if (charCount(text) < 6 || seen.has(text)) continue
+    if (charCount(text) < min || seen.has(text)) continue
     seen.add(text)
     out.push(text)
   }
