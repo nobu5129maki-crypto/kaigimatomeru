@@ -1,11 +1,9 @@
 DirectoryIndex gate.php
 Options -Indexes
 
-<IfModule mod_rewrite.c>
-  RewriteEngine On
-  RewriteRule ^gate\.php$ - [L]
-  RewriteRule ^ gate.php [L,QSA]
-</IfModule>
+RewriteEngine On
+RewriteRule ^gate\.php$ - [L]
+RewriteRule ^ gate.php [L,QSA]
 
 <FilesMatch "^(?!gate\.php$).*\.(php|phtml|ini|log)$">
   Require all denied
