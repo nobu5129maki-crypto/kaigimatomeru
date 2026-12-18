@@ -111,6 +111,26 @@ describe('前後の文から語を選ぶ', () => {
     expect(chooseWords(fixed)).toBe(fixed)
   })
 
+  it('聞き取りの崩れを、会議の語句に直す', () => {
+    expect(chooseWords('首都高の重大を重大な問題だと確認しました田中がうかいろう明日までに決めます初会価格は980円です広告案は来週までに出します')).toBe(
+      '首都高の渋滞を重大な問題だと確認しました。田中が迂回路を明日までに決めます。初回価格は980円です。広告案は来週までに出します。',
+    )
+    expect(chooseWords('三つもり書の単価は40円です')).toBe('見積書の単価は40円です。')
+    expect(chooseWords('来週までに三つ森省を出します')).toBe('来週までに見積書を出します。')
+    expect(chooseWords('こんにち中に技術録を共有します')).toBe('今日中に議事録を共有します。')
+    expect(chooseWords('ギジロクは高橋が昆虹中に共有フォルダへ置きます。')).toBe('議事録は高橋が今日中に共有フォルダへ置きます。')
+    expect(chooseWords('納期は12月16日です。 財庫は4000本です。')).toBe('納期は12月16日です。 在庫は4000本です。')
+    expect(chooseWords('初買い価格は980円です')).toBe('初回価格は980円です。')
+    expect(chooseWords('うかいろう、明日までに決めます。')).toBe('迂回路を、明日までに決めます。')
+    expect(chooseWords('今日中に議事録を共有します。')).toBe('今日中に議事録を共有します。')
+    expect(chooseWords('本日中に議事録を共有します。')).toBe('今日中に議事録を共有します。')
+    expect(chooseWords('こんにちは。 本日中に議事録を共有します。')).toBe('今日中に議事録を共有します。')
+    expect(chooseWords('こんにちは。今日中に議事録を共有します。')).toBe('今日中に議事録を共有します。')
+    expect(chooseWords('本日中に提出します。')).toBe('本日中に提出します。')
+    expect(chooseWords('こんにちは。本日は価格を決めます。')).toBe('こんにちは。本日は価格を決めます。')
+    expect(chooseWords('こんにちは。')).toBe('こんにちは。')
+  })
+
   it('例文と、一度選んだ文は変えない', () => {
     expect(chooseWords(SAMPLE_TRANSCRIPT)).toBe(SAMPLE_TRANSCRIPT)
     const fixed = chooseWords('首都高の重大を確認しました。')

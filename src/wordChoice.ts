@@ -1,3 +1,5 @@
+import { correctHeard } from './hearFix'
+
 type Hint = { pattern: RegExp; weight: number; reach?: 'sentence' | 'around' }
 
 type Sense = {
@@ -246,7 +248,7 @@ const WORDS = CLUSTERS.flatMap((cluster) => cluster.map((sense) => sense.word)).
 type Sentence = { body: string; sep: string }
 
 export function chooseWords(text: string): string {
-  const sentences = splitSentences(text)
+  const sentences = splitSentences(correctHeard(text))
   return sentences
     .map((sentence, index) => {
       const prev = sentences[index - 1]?.body ?? ''
