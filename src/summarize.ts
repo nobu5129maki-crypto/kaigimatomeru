@@ -1,4 +1,5 @@
 import { chooseWords } from './wordChoice'
+import { getShapeSpec, SHAPE_SPECS } from './shapes'
 
 export type LengthId = 'c100' | 'c200' | 'c400' | 'c800' | 'a4' | 'c2000' | 'c4000' | 'point'
 export type StyleId =
@@ -47,56 +48,16 @@ export const SUMMARIZE_CORE_RULES =
 const CORE_NOTE = '文字起こしに書かれた内容だけを使いました。'
 
 export const STYLES: Record<StyleId, { label: string; hint: string; group: StyleGroup }> = {
-  titled: {
-    label: '見出しをつける',
-    hint: '1行目にタイトル（見出し）を1つだけ書く。2行目以降に本文を書く。見出しに番号や装飾は付けない。',
-    group: 'shape',
-  },
-  bullets: {
-    label: '箇条書き',
-    hint: '話された要点だけを「・」で列挙する。1項目1内容。原文にない要約や解釈は入れない。',
-    group: 'shape',
-  },
-  titledList: {
-    label: '見出しと箇条書き',
-    hint: '文字起こしに沿った見出しを1つ付け、その下を原文の要点で「・」列挙する。見出しも項目も新しい概念を作らない。',
-    group: 'shape',
-  },
-  lead: {
-    label: '結論からはじめる',
-    hint: '最初に文字起こしで明確に決まった・合意されたこと。続けて関連する経緯を簡潔に。決まっていなければ「決定事項：なし」または「要確認」。',
-    group: 'shape',
-  },
-  timeline: {
-    label: '時系列',
-    hint: '話が出てきた順に「・」で並べる。順番の入れ替えや、話されていない接続はしない。',
-    group: 'shape',
-  },
-  contrast: {
-    label: '賛成と懸念',
-    hint: '■まとまったこと（合意・賛成された点）と■残った懸念・反対意見の2つに必ず分ける。該当がない場合は「なし」と書く。',
-    group: 'shape',
-  },
-  todo: {
-    label: 'やること',
-    hint: '話された「誰が・何をするか」だけを「・」で書く。担当・期限が発言にない場合は「担当未定」「期限未設定」。発言にないToDoは作らない。',
-    group: 'shape',
-  },
-  flash: {
-    label: '速報',
-    hint: '文字起こしから分かる短い見出しを1つ付け、要点だけを3〜5項目の「・」で書く。詳細な経緯や推測は入れない。',
-    group: 'shape',
-  },
-  fivew: {
-    label: '5W1H',
-    hint: '■何を（What）■なぜ（Why）■いつ（When）■どこで（Where）■誰が（Who）■どのように（How）に分ける。該当がない項目は「なし」と書く。',
-    group: 'shape',
-  },
-  report: {
-    label: '報告書',
-    hint: '■要旨、■本文（経緯・議論の要点）、■やること（ToDo）の3つの見出しで必ず分ける。',
-    group: 'shape',
-  },
+  titled: { label: SHAPE_SPECS.titled.label, hint: SHAPE_SPECS.titled.hint, group: 'shape' },
+  bullets: { label: SHAPE_SPECS.bullets.label, hint: SHAPE_SPECS.bullets.hint, group: 'shape' },
+  titledList: { label: SHAPE_SPECS.titledList.label, hint: SHAPE_SPECS.titledList.hint, group: 'shape' },
+  lead: { label: SHAPE_SPECS.lead.label, hint: SHAPE_SPECS.lead.hint, group: 'shape' },
+  timeline: { label: SHAPE_SPECS.timeline.label, hint: SHAPE_SPECS.timeline.hint, group: 'shape' },
+  contrast: { label: SHAPE_SPECS.contrast.label, hint: SHAPE_SPECS.contrast.hint, group: 'shape' },
+  todo: { label: SHAPE_SPECS.todo.label, hint: SHAPE_SPECS.todo.hint, group: 'shape' },
+  flash: { label: SHAPE_SPECS.flash.label, hint: SHAPE_SPECS.flash.hint, group: 'shape' },
+  fivew: { label: SHAPE_SPECS.fivew.label, hint: SHAPE_SPECS.fivew.hint, group: 'shape' },
+  report: { label: SHAPE_SPECS.report.label, hint: SHAPE_SPECS.report.hint, group: 'shape' },
   news: { label: '新聞記事', hint: '見出し、リード、本文の順です', group: 'voice' },
   politics: { label: '政治記者風', hint: '決まったこと、論点、宿題、次回に分けます', group: 'voice' },
   memo: { label: '読みやすいメモ', hint: '話した順に、要点だけを残します', group: 'voice' },
@@ -453,13 +414,12 @@ function scoreUnits(texts: string[], style: StyleId): Unit[] {
 }
 
 function rankUnits(units: Unit[], style: StyleId): Unit[] {
-  if (style === 'timeline' || style === 'flash' || style === 'bullets' || style === 'titledList') {
-    return [...units].sort((a, b) => a.index - b.index)
-  }
-  if (style === 'todo') {
+  const spec = getShapeSpec(style)
+  if (spec?.order === 'speech') return [...units].sort((a, b) => a.index - b.index)
+  if (spec?.order === 'todo' || style === 'todo') {
     return [...units].filter((unit) => unit.kind === 'action' || unit.kind === 'schedule').sort((a, b) => a.index - b.index)
   }
-  if (style === 'lead') {
+  if (spec?.order === 'lead' || style === 'lead') {
     const decisions = [...units].filter((unit) => unit.kind === 'decision').sort((a, b) => a.index - b.index)
     const picked = decisions[decisions.length - 1]
     const rest = units.filter((unit) => unit.index !== picked?.index).sort((a, b) => a.index - b.index)
@@ -612,7 +572,7 @@ function fragmentInSource(fragment: string, source: string): boolean {
 function guardLine(line: string, source: string): string {
   const text = line.trim().replace(/^・+/, '')
   if (!text) return ''
-  if (text === '聞き取り不能' || text === '要確認' || text.startsWith('決定事項：')) return text
+  if (text === '聞き取り不能' || text === '要確認' || text === 'なし' || text.startsWith('決定事項：')) return text
   if (text === '発言に該当するToDoはありません。') return text
   if (/（期限：.+）$/.test(text)) {
     const core = text.replace(/（期限：[^）]+）$/, '').trim()
@@ -749,7 +709,7 @@ function pickHeadlineFromSource(units: Unit[], source: string): string {
 
 function renderTitledList(units: Unit[], title: string, source: string): { headline: string; blocks: SummaryBlock[] } {
   const headline = title.trim() || pickHeadlineFromSource(units, source)
-  const lines = clausesOf(units, source)
+  const lines = clausesOf(units, source, 'titledList')
   const blocks: SummaryBlock[] = []
   if (lines.length > 0) blocks.push({ heading: headline, lines, list: true })
   return { headline, blocks }
@@ -766,7 +726,7 @@ function renderPoint(units: Unit[]): { headline: string; blocks: SummaryBlock[] 
 
 function renderBullets(units: Unit[], headline: string, source: string): { headline: string; blocks: SummaryBlock[] } {
   const ordered = [...units].sort((a, b) => a.index - b.index)
-  const lines = uniqueLines(ordered.flatMap((unit) => bulletLines(unit, source)))
+  const lines = clausesOf(ordered, source, 'bullets')
   return {
     headline,
     blocks: lines.length ? [{ heading: '', lines, list: true }] : [],
@@ -778,16 +738,33 @@ function bulletLines(unit: Unit, source: string): string[] {
   return line ? [line] : []
 }
 
+function sentenceLines(unit: Unit, source: string): string[] {
+  const body = spokenBody(unit.text).replace(/\s+/g, ' ').trim()
+  if (!body) return []
+  const chunks = body
+    .split(/(?<=[。！？!?])/)
+    .map((part) => part.trim())
+    .filter((part) => charCount(part) >= 4)
+  if (chunks.length <= 1) return bulletLines(unit, source)
+  const lines: string[] = []
+  for (const chunk of chunks) {
+    const core = chunk.replace(/[。！？!?…]+$/g, '')
+    if (!core || !fragmentInSource(core, source)) continue
+    lines.push(ensurePeriod(core))
+  }
+  return lines
+}
+
 function listUnitCap(style: StyleId): number {
-  if (style === 'flash') return 5
-  if (style === 'bullets' || style === 'timeline' || style === 'titledList') return 20
+  const cap = getShapeSpec(style)?.listCap
+  if (cap != null) return cap
   if (style === 'memo') return 18
   return 40
 }
 
 function renderFlash(units: Unit[], source: string): { headline: string; blocks: SummaryBlock[] } {
   const ordered = [...units].sort((a, b) => a.index - b.index).slice(0, 5)
-  const lines = clausesOf(ordered, source).slice(0, 5)
+  const lines = clausesOf(ordered, source, 'flash').slice(0, 5)
   return {
     headline: pickHeadlineFromSource(units, source),
     blocks: lines.length ? [{ heading: '', lines, list: true }] : [],
@@ -799,7 +776,7 @@ function renderLead(units: Unit[], source: string): { headline: string; blocks: 
   const picked = decisions[decisions.length - 1]
   const conclusion = picked ? guardLine(faithfulLine(picked.text, source), source) : '決定事項：なし'
   const rest = units.filter((unit) => unit.index !== picked?.index).sort((a, b) => a.index - b.index)
-  const background = clausesOf(rest, source)
+  const background = clausesOf(rest, source, 'lead')
   const blocks: SummaryBlock[] = [{ heading: '決定事項', lines: [conclusion] }]
   if (background.length > 0) blocks.push({ heading: '経緯', lines: background, list: true })
   return { headline: pickHeadlineFromSource(units, source), blocks }
@@ -807,7 +784,7 @@ function renderLead(units: Unit[], source: string): { headline: string; blocks: 
 
 function renderTimeline(units: Unit[], source: string): { headline: string; blocks: SummaryBlock[] } {
   const ordered = [...units].sort((a, b) => a.index - b.index)
-  const lines = clausesOf(ordered, source)
+  const lines = clausesOf(ordered, source, 'timeline')
   return {
     headline: pickHeadlineFromSource(ordered, source),
     blocks: lines.length ? [{ heading: '', lines, list: true }] : [],
@@ -815,13 +792,32 @@ function renderTimeline(units: Unit[], source: string): { headline: string; bloc
 }
 
 function renderContrast(units: Unit[], source: string): { headline: string; blocks: SummaryBlock[] } {
-  const blocks = kindBlocks(units, source, [
-    ['decision', 'まとまったこと'],
-    ['issue', '残っていること'],
-  ])
-  if (blocks.length === 0 && units.length > 0) {
-    blocks.push({ heading: '要点', lines: clausesOf(units, source), list: true })
-  }
+  const slots = getShapeSpec('contrast')?.slots ?? [
+    { heading: 'まとまったこと', empty: 'なし' },
+    { heading: '残っていること', empty: 'なし' },
+  ]
+  const agreed = clausesOf(
+    units.filter((unit) => unit.kind === 'decision'),
+    source,
+    'contrast',
+  )
+  const issues = clausesOf(
+    units.filter((unit) => unit.kind === 'issue'),
+    source,
+    'contrast',
+  )
+  const blocks: SummaryBlock[] = [
+    {
+      heading: slots[0]?.heading ?? 'まとまったこと',
+      lines: agreed.length > 0 ? agreed : [slots[0]?.empty ?? 'なし'],
+      list: true,
+    },
+    {
+      heading: slots[1]?.heading ?? '残っていること',
+      lines: issues.length > 0 ? issues : [slots[1]?.empty ?? 'なし'],
+      list: true,
+    },
+  ]
   return { headline: pickHeadlineFromSource(units, source), blocks }
 }
 
@@ -857,10 +853,11 @@ function renderFive(units: Unit[], source: string): { headline: string; blocks: 
     if (line) list.push(line)
     buckets.set(slot, list)
   }
+  const slots = getShapeSpec('fivew')?.slots ?? order.map((heading) => ({ heading, empty: 'なし' }))
   const blocks: SummaryBlock[] = []
-  for (const heading of order) {
-    const lines = uniqueLines(buckets.get(heading) ?? [])
-    if (lines.length > 0) blocks.push({ heading, lines, list: true })
+  for (const slot of slots) {
+    const lines = uniqueLines(buckets.get(slot.heading) ?? [])
+    blocks.push({ heading: slot.heading, lines: lines.length > 0 ? lines : [slot.empty], list: true })
   }
   return { headline: pickHeadlineFromSource(units, source), blocks }
 }
@@ -876,27 +873,26 @@ function renderReport(units: Unit[], source: string): { headline: string; blocks
   const blocks: SummaryBlock[] = []
   const gist = best ? faithfulLine(best.text, source) : ''
   if (gist) blocks.push({ heading: '要旨', lines: [gist] })
-  const middle = clausesOf(body, source)
+  const middle = clausesOf(body, source, 'report')
   if (middle.length > 0) blocks.push({ heading: '本文', lines: middle, list: true })
   const next = later.map((unit) => formatTodoLine(unit, source)).filter((line) => line.length > 0)
   if (next.length > 0) blocks.push({ heading: 'やること', lines: next, list: true })
   return { headline: pickHeadlineFromSource(units, source), blocks }
 }
 
-function kindBlocks(units: Unit[], source: string, order: [Kind, string][]): SummaryBlock[] {
-  const blocks: SummaryBlock[] = []
-  for (const [kind, heading] of order) {
-    const lines = clausesOf(
-      units.filter((unit) => unit.kind === kind),
-      source,
-    )
-    if (lines.length > 0) blocks.push({ heading, lines, list: true })
-  }
-  return blocks
+function lineGranularity(style: StyleId): 'unit' | 'sentence' {
+  if (style === 'memo') return 'sentence'
+  return getShapeSpec(style)?.lineGranularity ?? 'unit'
 }
 
-function clausesOf(units: Unit[], source: string): string[] {
-  return uniqueLines(units.map((unit) => faithfulLine(unit.text, source)))
+function clausesOf(units: Unit[], source: string, style: StyleId): string[] {
+  const granularity = lineGranularity(style)
+  const ordered = [...units].sort((a, b) => a.index - b.index)
+  const lines =
+    granularity === 'sentence'
+      ? ordered.flatMap((unit) => sentenceLines(unit, source))
+      : ordered.flatMap((unit) => bulletLines(unit, source))
+  return uniqueLines(lines)
 }
 
 function faithfulLine(text: string, source = ''): string {
@@ -992,7 +988,7 @@ function fiveSlot(body: string, kind: Kind): string {
 }
 
 function renderMemo(units: Unit[], source: string): { headline: string; blocks: SummaryBlock[] } {
-  const lines = clausesOf(units, source)
+  const lines = clausesOf(units, source, 'memo')
   return {
     headline: '',
     blocks: lines.length ? [{ heading: '要点', lines, list: true }] : [],

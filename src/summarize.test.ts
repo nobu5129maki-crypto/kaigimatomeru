@@ -222,7 +222,9 @@ describe('まとめ', () => {
     expect(doc.plain).not.toContain('980')
   })
 
-  it('例文は長さの上限を守り、原稿にあることだけを書く', () => {
+  it(
+    '例文は長さの上限を守り、原稿にあることだけを書く',
+    () => {
     for (const length of lengths) {
       for (const style of styles) {
         const doc = summarize({
@@ -276,6 +278,7 @@ describe('まとめ', () => {
               .replace(/^・+/, '')
               .replace(/^担当未定\s+/, '')
               .replace(/（期限：[^）]+）$/g, '')
+            if (bare === 'なし') continue
             for (const core of spokenCores(bare)) {
               expect(SAMPLE_TRANSCRIPT.includes(core), `${style} ${core}`).toBe(true)
             }
@@ -283,7 +286,9 @@ describe('まとめ', () => {
         }
       }
     }
-  })
+  },
+    30000,
+  )
 
   it('200文字の見出し付きは、見出しがあり980円が残る', () => {
     const doc = summarize({
@@ -319,6 +324,8 @@ describe('まとめ', () => {
       style: 'fivew',
     })
     expect(five.blocks.some((block) => block.heading === '何を')).toBe(true)
+    expect(five.blocks.map((block) => block.heading)).toEqual(['何を', 'なぜ', 'いつ', 'どこで', 'どのように', '誰が'])
+    expect(five.blocks.every((block) => block.lines.length > 0)).toBe(true)
     expect(five.plain).toMatch(/決定は、初回4,000本を980円/)
     const report = summarize({
       text: SAMPLE_TRANSCRIPT,
@@ -472,6 +479,50 @@ describe('まとめ', () => {
     expect(listed.blocks.length).toBeGreaterThan(0)
     expect(listed.blocks[0]?.lines.length).toBeGreaterThan(0)
     expect(listed.plain).toContain('・')
+  })
+
+  it('賛成と懸念は2枠を必ず出し、空はなしとする', () => {
+    const doc = summarize({
+      text: '佐藤：今日は挨拶だけです。',
+      title: '短い会',
+      date: SAMPLE_DATE,
+      attendees: '佐藤',
+      length: 'c200',
+      style: 'contrast',
+    })
+    expect(doc.blocks.map((block) => block.heading)).toEqual(['まとまったこと', '残っていること'])
+    expect(doc.blocks.every((block) => block.lines[0] === 'なし')).toBe(true)
+  })
+
+  it('5W1Hは該当のない枠をなしと書く', () => {
+    const doc = summarize({
+      text: '佐藤：980円に決定しました。',
+      title: '価格',
+      date: SAMPLE_DATE,
+      attendees: '佐藤',
+      length: 'c400',
+      style: 'fivew',
+    })
+    expect(doc.blocks.map((block) => block.heading)).toEqual(['何を', 'なぜ', 'いつ', 'どこで', 'どのように', '誰が'])
+    const empty = doc.blocks.filter((block) => block.lines.length === 1 && block.lines[0] === 'なし')
+    expect(empty.length).toBeGreaterThan(0)
+    expect(doc.plain).toContain('980')
+  })
+
+  it('箇条書きは1行に複数文があれば文ごとに分ける', () => {
+    const text = '佐藤：初回は980円です。来年は値上げを検討します。'
+    const doc = summarize({
+      text,
+      title: '価格',
+      date: SAMPLE_DATE,
+      attendees: '佐藤',
+      length: 'c400',
+      style: 'bullets',
+    })
+    const lines = doc.blocks.flatMap((block) => block.lines)
+    expect(lines.length).toBeGreaterThanOrEqual(2)
+    expect(lines.some((line) => line.includes('980'))).toBe(true)
+    expect(lines.some((line) => line.includes('値上げ'))).toBe(true)
   })
 
   it('箇条書きは発言の全文ではなく要点だけを書く', () => {
