@@ -7,9 +7,13 @@ const HALLUCINATIONS = [
   'ご清聴ありがとうございました',
   '字幕をオンにしてください',
   'チャンネル登録',
+  'おやすみなさい',
+  '本日はご覧いただき',
+  'ありがとうございました',
   'thanks for watching',
   'thank you for watching',
   'thank you',
+  'please subscribe',
 ]
 
 export function pcmEnergy(samples: Float32Array): number {

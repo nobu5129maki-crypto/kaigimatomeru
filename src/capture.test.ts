@@ -6,6 +6,7 @@ import {
   formatClock,
   heardAlready,
   liveTranscript,
+  meetingMicConstraints,
   mergeHeard,
   pickRecordingFormat,
   roomMicConstraints,
@@ -61,6 +62,12 @@ describe('録音の文字', () => {
     expect(audio.echoCancellation).toBe(false)
     expect(audio.noiseSuppression).toBe(false)
     expect(audio.autoGainControl).toBe(true)
+  })
+
+  it('会議の声はマイクの雑音除去を使う', () => {
+    const audio = meetingMicConstraints()
+    expect(audio.echoCancellation).toBe(true)
+    expect(audio.noiseSuppression).toBe(true)
   })
 
   it('録音形式を例外なく選ぶ', () => {

@@ -63,6 +63,19 @@ export function speechCovers(marks: number[], capturedAt: number, audioMs: numbe
   return marks.some((mark) => mark >= start && mark <= end)
 }
 
+export type RecSource = 'voice' | 'room' | 'tab'
+
+export function meetingMicConstraints(): MediaTrackConstraints {
+  return {
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+    channelCount: 1,
+    sampleRate: { ideal: 48000 },
+  }
+}
+
+/** スピーカー・ラジオをマイクで拾うとき（エコー除去オフ）。精度はタブの音より落ちやすい。 */
 export function roomMicConstraints(): MediaTrackConstraints {
   return {
     echoCancellation: false,
@@ -72,6 +85,28 @@ export function roomMicConstraints(): MediaTrackConstraints {
     sampleRate: { ideal: 48000 },
     voiceIsolation: false,
   } as MediaTrackConstraints
+}
+
+export async function openAudioStream(source: RecSource): Promise<MediaStream> {
+  if (source === 'tab') {
+    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('tab-unsupported')
+    const stream = await navigator.mediaDevices.getDisplayMedia({
+      video: true,
+      audio: { suppressLocalAudioPlayback: false } as MediaTrackConstraints,
+    })
+    for (const track of stream.getVideoTracks()) {
+      track.stop()
+      stream.removeTrack(track)
+    }
+    if (stream.getAudioTracks().length === 0) {
+      stream.getTracks().forEach((track) => track.stop())
+      throw new Error('tab-no-audio')
+    }
+    return stream
+  }
+  if (!navigator.mediaDevices?.getUserMedia) throw new Error('mic')
+  const audio = source === 'room' ? roomMicConstraints() : meetingMicConstraints()
+  return navigator.mediaDevices.getUserMedia({ audio })
 }
 
 function compactHeard(text: string): string {

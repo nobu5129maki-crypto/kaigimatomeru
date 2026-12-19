@@ -81,10 +81,15 @@ export class FileEar {
 
   constructor(private onStatus: (update: EarProgress) => void) {}
 
-  async transcribe(pcm: Float32Array, options?: { speakers?: boolean }): Promise<{ text: string; note: string }> {
+  async transcribe(
+    pcm: Float32Array,
+    options?: { speakers?: boolean; broadcast?: boolean },
+  ): Promise<{ text: string; note: string }> {
     this.ensure()
+    const broadcast = Boolean(options?.broadcast)
     const plan = planHearing(pcm, TARGET_RATE, Boolean(options?.speakers))
-    const pieces = plan.pieces.filter((piece) => pcmEnergy(pcm.subarray(piece.start, piece.end)) >= 0.006)
+    const floor = broadcast ? 0.012 : 0.006
+    const pieces = plan.pieces.filter((piece) => pcmEnergy(pcm.subarray(piece.start, piece.end)) >= floor)
     if (pieces.length === 0) return { text: '', note: plan.note }
     let draft = { text: '', line: '', label: '' }
     for (let index = 0; index < pieces.length; index += 1) {
@@ -97,7 +102,9 @@ export class FileEar {
           : `無音の位置で区切って原稿を書いています（${index + 1}/${pieces.length}）。音声はこの端末の外へ送りません。`,
         ...span,
       })
-      const heard = cleanHeard(await this.hear(normalizeUtterance(pcm.subarray(piece.start, piece.end))))
+      const heard = cleanHeard(
+        await this.hear(normalizeUtterance(pcm.subarray(piece.start, piece.end)), broadcast ? 2 : 1),
+      )
       if (!heard) continue
       draft = pushHearing(draft, heard, piece)
     }
@@ -138,7 +145,7 @@ export class FileEar {
     waiter.resolve(data.text)
   }
 
-  private hear(pcm: Float32Array): Promise<string> {
+  private hear(pcm: Float32Array, beams = 1): Promise<string> {
     const id = (this.seq += 1)
     const copy = new Float32Array(pcm)
     return new Promise((resolve, reject) => {
@@ -156,7 +163,7 @@ export class FileEar {
           reject(error)
         },
       })
-      this.worker?.postMessage({ type: 'hear', id, pcm: copy, final: true, beams: 1 })
+      this.worker?.postMessage({ type: 'hear', id, pcm: copy, final: true, beams })
     })
   }
 

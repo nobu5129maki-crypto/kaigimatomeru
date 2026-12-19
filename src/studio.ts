@@ -1,4 +1,4 @@
-import { pickRecordingFormat, roomMicConstraints } from './capture'
+import { openAudioStream, pickRecordingFormat, type RecSource } from './capture'
 
 export const PEAK_MS = 100
 
@@ -82,6 +82,7 @@ export function skipTo(peaks: number[], atMs: number, floor = 0.045): number | n
 
 export class FieldRecorder {
   quality: RecQuality = 'wav'
+  source: RecSource = 'voice'
   private mode: RecQuality = 'wav'
   private listener: Listener
   private generation = 0
@@ -90,7 +91,7 @@ export class FieldRecorder {
   private markAt = 0
   private stream: MediaStream | null = null
   private ctx: AudioContext | null = null
-  private source: MediaStreamAudioSourceNode | null = null
+  private graphSource: MediaStreamAudioSourceNode | null = null
   private analyser: AnalyserNode | null = null
   private processor: ScriptProcessorNode | null = null
   private mute: GainNode | null = null
@@ -140,10 +141,16 @@ export class FieldRecorder {
     this.listener.onPhase('live', 0)
     let stream: MediaStream
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: roomMicConstraints() })
-    } catch {
+      stream = await openAudioStream(this.source)
+    } catch (error) {
       if (this.generation !== generation) return ''
       this.failStart()
+      const code = error instanceof Error ? error.message : ''
+      if (code === 'tab-unsupported') return 'このブラウザはタブの音の録音に対応していません。ChromeまたはEdgeで開いてください。'
+      if (code === 'tab-no-audio') {
+        return 'タブの音声が選ばれませんでした。共有画面で「タブ」を選び、音を共有してください。'
+      }
+      if (this.source === 'tab') return 'タブの音の録音を始められませんでした。もう一度、画面共有でタブと音声を選んでください。'
       return 'マイクを開けませんでした。ブラウザの設定で許可してください。'
     }
     if (this.generation !== generation || this.phase !== 'live') {
@@ -170,10 +177,16 @@ export class FieldRecorder {
     this.pumpLevel()
     document.addEventListener('visibilitychange', this.onVisible)
     void this.claimWake()
+    const sourceNote =
+      this.source === 'tab'
+        ? 'タブの音をそのまま録音しています。ラジオや動画の聞き取りに向きます。'
+        : this.source === 'room'
+          ? 'スピーカーの音をマイクで拾っています。会議の声のほうが安定します。'
+          : '会議の声向けにマイクを調整しています。'
     this.listener.onNote(
       this.mode === 'wav'
-        ? '高音質で録音しています。48kHz、16bitのWAVです。'
-        : '長時間向けに、容量を抑えて録音しています。',
+        ? `${sourceNote} 48kHz、16bitのWAVです。`
+        : `${sourceNote} 容量を抑えて録音しています。`,
     )
     return ''
   }
@@ -276,7 +289,7 @@ export class FieldRecorder {
       mute.connect(audio.destination)
       processor.onaudioprocess = (event) => this.capture(event.inputBuffer.getChannelData(0))
       this.ctx = audio
-      this.source = source
+      this.graphSource = source
       this.analyser = analyser
       this.processor = processor
       this.mute = mute
@@ -357,11 +370,11 @@ export class FieldRecorder {
   private releaseGraph(): void {
     if (this.processor) this.processor.onaudioprocess = null
     this.processor?.disconnect()
-    this.source?.disconnect()
+    this.graphSource?.disconnect()
     this.analyser?.disconnect()
     this.mute?.disconnect()
     this.processor = null
-    this.source = null
+    this.graphSource = null
     this.analyser = null
     this.mute = null
     const ctx = this.ctx
