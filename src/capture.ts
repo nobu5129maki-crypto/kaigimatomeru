@@ -63,8 +63,6 @@ export function speechCovers(marks: number[], capturedAt: number, audioMs: numbe
   return marks.some((mark) => mark >= start && mark <= end)
 }
 
-export type RecSource = 'voice' | 'room' | 'tab'
-
 export function meetingMicConstraints(): MediaTrackConstraints {
   return {
     echoCancellation: true,
@@ -76,38 +74,16 @@ export function meetingMicConstraints(): MediaTrackConstraints {
   } as MediaTrackConstraints
 }
 
-/** スピーカー・ラジオをマイクで拾うとき（エコー除去オフ）。精度はタブの音より落ちやすい。 */
-export function roomMicConstraints(): MediaTrackConstraints {
-  return {
-    echoCancellation: false,
-    noiseSuppression: false,
-    autoGainControl: true,
-    channelCount: 1,
-    sampleRate: { ideal: 48000 },
-    voiceIsolation: false,
-  } as MediaTrackConstraints
-}
-
-export async function openAudioStream(source: RecSource): Promise<MediaStream> {
-  if (source === 'tab') {
-    if (!navigator.mediaDevices?.getDisplayMedia) throw new Error('tab-unsupported')
-    const stream = await navigator.mediaDevices.getDisplayMedia({
-      video: true,
-      audio: { suppressLocalAudioPlayback: false } as MediaTrackConstraints,
-    })
-    for (const track of stream.getVideoTracks()) {
-      track.stop()
-      stream.removeTrack(track)
-    }
-    if (stream.getAudioTracks().length === 0) {
-      stream.getTracks().forEach((track) => track.stop())
-      throw new Error('tab-no-audio')
-    }
-    return stream
-  }
+/** 会議向けマイク。voiceIsolation 非対応時は標準のノイズ除去のみ。 */
+export async function openMeetingMic(): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('mic')
-  const audio = source === 'room' ? roomMicConstraints() : meetingMicConstraints()
-  return navigator.mediaDevices.getUserMedia({ audio })
+  const full = meetingMicConstraints()
+  try {
+    return await navigator.mediaDevices.getUserMedia({ audio: full })
+  } catch {
+    const fallback = { ...full, voiceIsolation: false } as MediaTrackConstraints
+    return navigator.mediaDevices.getUserMedia({ audio: fallback })
+  }
 }
 
 function compactHeard(text: string): string {
@@ -455,7 +431,7 @@ export class MeetingRecorder {
     let stream: MediaStream
     try {
       // エコー除去と雑音抑制は、スピーカーのラジオを声以外として消す。
-      stream = await navigator.mediaDevices.getUserMedia({ audio: roomMicConstraints() })
+      stream = await navigator.mediaDevices.getUserMedia({ audio: meetingMicConstraints() })
     } catch {
       if (this.phase !== 'live') return
       if (this.speech) {

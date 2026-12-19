@@ -18,12 +18,6 @@ $dist = Join-Path $root 'dist'
 scp -i $key -P 10022 -o BatchMode=yes -r (Join-Path $dist '*') "${remote}/"
 scp -i $key -P 10022 -o BatchMode=yes (Join-Path $root 'xserver\htaccess.gate') "${remote}/.htaccess"
 
-$chmod = @'
-chmod 755 /home/xs519923/xs519923.xsrv.jp/public_html/kaigimatomeru/assets /home/xs519923/xs519923.xsrv.jp/public_html/kaigimatomeru/icons;
-find /home/xs519923/xs519923.xsrv.jp/public_html/kaigimatomeru/assets -type f -exec chmod 644 {} \;;
-find /home/xs519923/xs519923.xsrv.jp/public_html/kaigimatomeru/icons -type f -exec chmod 644 {} \;;
-ls -ld /home/xs519923/xs519923.xsrv.jp/public_html/kaigimatomeru/assets
-'@
-ssh -i $key -p 10022 -o BatchMode=yes xs519923@xs519923.xsrv.jp $chmod
+ssh -i $key -p 10022 -o BatchMode=yes xs519923@xs519923.xsrv.jp "chmod 755 /home/xs519923/xs519923.xsrv.jp/public_html/kaigimatomeru/assets /home/xs519923/xs519923.xsrv.jp/public_html/kaigimatomeru/icons; find /home/xs519923/xs519923.xsrv.jp/public_html/kaigimatomeru/assets -type f -exec chmod 644 {} \;; find /home/xs519923/xs519923.xsrv.jp/public_html/kaigimatomeru/icons -type f -exec chmod 644 {} \;; ls -ld /home/xs519923/xs519923.xsrv.jp/public_html/kaigimatomeru/assets"
 Remove-Item -Force $key -ErrorAction SilentlyContinue
 Write-Host 'Deploy done.'

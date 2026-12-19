@@ -1,5 +1,6 @@
 import { env, pipeline } from '@huggingface/transformers'
-import { centerSpeech, needsSecondListen, preferHeard, preparePcmForWhisper } from './hearAudio'
+import { centerSpeech, needsSecondListen, preferHeard } from './hearAudio'
+import { chooseTranscript, preparedVariants, shouldCenterRefine } from './hearReliable'
 
 env.allowLocalModels = false
 env.useBrowserCache = true
@@ -78,10 +79,14 @@ scope.onmessage = (event) => {
         do_sample: false as const,
         num_beams: beams,
       }
-      const ready = preparePcmForWhisper(data.pcm)
+      const { primary: ready, centered } = preparedVariants(data.pcm)
       const first = await transcriber?.(ready, options)
       let text = typeof first === 'string' ? first : (first?.text ?? '')
-      if (needsSecondListen(ready, text)) {
+      if (shouldCenterRefine(ready.length)) {
+        const again = await transcriber?.(centered, options)
+        const retry = typeof again === 'string' ? again : (again?.text ?? '')
+        text = chooseTranscript(ready.length, text, retry)
+      } else if (needsSecondListen(ready, text)) {
         const again = await transcriber?.(centerSpeech(ready), options)
         const retry = typeof again === 'string' ? again : (again?.text ?? '')
         text = preferHeard(text, retry)

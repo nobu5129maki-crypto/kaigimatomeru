@@ -34,7 +34,7 @@ type Feature = { pitch: number; zcr: number }
 
 const SAME_VOICE = 0.22
 
-export function splitAtSilence(pcm: Float32Array, rate: number, targetSec = 30, overlapSec = 1): Span[] {
+export function splitAtSilence(pcm: Float32Array, rate: number, targetSec = 28, overlapSec = 2): Span[] {
   const target = Math.max(1, Math.floor(rate * targetSec))
   const overlap = Math.max(0, Math.floor(rate * overlapSec))
   const minAdvance = Math.max(1, Math.floor(rate * 8))

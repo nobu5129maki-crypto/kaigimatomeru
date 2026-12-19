@@ -1,5 +1,5 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
-import { audioFileName, formatClock, recordingBlock, type RecSource } from './capture'
+import { audioFileName, formatClock, recordingBlock } from './capture'
 import { applyDraft, draftKey, isDraft, snapshot, type DraftBody } from './draft'
 import { docxBlob, downloadBlob, fileStem, markdownDocument, shareFile, textBlob } from './files'
 import { Manuscript } from './Manuscript'
@@ -33,19 +33,6 @@ const PREF_KEY = 'kaigimatomeru.pref.v1'
 const ROSTER_KEY = 'kaigimatomeru.roster.v2'
 const SPEAKER_KEY = 'kaigimatomeru.speakers.v1'
 const DEFAULT_SHAPE: StyleId = 'fivew'
-const RECORD_SOURCE_KEY = 'kaigimatomeru.source.v1'
-type CaptureSource = RecSource | 'file'
-
-function loadRecSource(): RecSource {
-  try {
-    const raw = localStorage.getItem(RECORD_SOURCE_KEY)
-    if (raw === 'voice' || raw === 'room' || raw === 'tab') return raw
-  } catch {
-    /* 既定の会議向けマイク */
-  }
-  return 'voice'
-}
-
 type HistoryItem = {
   id: string
   savedAt: string
@@ -228,7 +215,6 @@ export function App() {
   const [phase, setPhase] = useState<RecPhase>('idle')
   const [elapsed, setElapsed] = useState(0)
   const [quality, setQuality] = useState<RecQuality>(loadQuality)
-  const [recSource, setRecSource] = useState<RecSource>(loadRecSource)
   const [peaks, setPeaks] = useState<number[]>([])
   const [bytes, setBytes] = useState(0)
   const [marks, setMarks] = useState<RecMark[]>([])
@@ -263,7 +249,6 @@ export function App() {
   const barCapRef = useRef(8)
   const audioFileRef = useRef<HTMLInputElement>(null)
   const heardModeRef = useRef('')
-  const captureSourceRef = useRef<CaptureSource>('voice')
   const draftIdRef = useRef('')
 
   const micBlock = recordingBlock()
@@ -289,14 +274,6 @@ export function App() {
       return next
     })
   }
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(RECORD_SOURCE_KEY, recSource)
-    } catch {
-      /* 次回は会議の声から始める */
-    }
-  }, [recSource])
 
   useEffect(() => {
     const shapes = styles.filter((id) => STYLES[id].group === 'shape').slice(0, 1)
@@ -430,11 +407,7 @@ export function App() {
     setNotice('')
     keepNames()
     const replacing = Boolean(audioBlobRef.current)
-    if (recorderRef.current) {
-      recorderRef.current.quality = quality
-      recorderRef.current.source = recSource
-    }
-    captureSourceRef.current = recSource
+    if (recorderRef.current) recorderRef.current.quality = quality
     const error = (await recorderRef.current?.start()) ?? ''
     if (error) {
       setRecError(error)
@@ -498,7 +471,6 @@ export function App() {
     setAudioExt(file.name.split('.').pop()?.toLowerCase() || 'wav')
     setTranscript('')
     heardModeRef.current = ''
-    captureSourceRef.current = 'file'
     setPeaks([])
     peaksRef.current = []
     setMarks([])
@@ -591,13 +563,11 @@ export function App() {
           barCapRef.current = Math.max(barCapRef.current, update.cap * 100)
           setBar((current) => Math.max(current, update.ratio * 100))
         })
-        const source = captureSourceRef.current
-        const broadcast = source === 'room' || source === 'file'
-        const heard = await fileEarRef.current.transcribe(limited.pcm, { speakers, broadcast })
+        const heard = await fileEarRef.current.transcribe(limited.pcm, { speakers })
         text = heard.text.trim()
         const durationSec = limited.pcm.length / 16000
         const unreliable = unreliableTranscriptReason(text, durationSec)
-        speakerNote = [heard.note, unreliable ? unreliableTranscriptNote(unreliable, source) : '']
+        speakerNote = [heard.note, unreliable ? unreliableTranscriptNote(unreliable) : '']
           .filter(Boolean)
           .join(' ')
         if (!text) {
@@ -865,54 +835,14 @@ export function App() {
               />
             </div>
             {phase === 'idle' ? (
-              <>
-                <fieldset className="source-field">
-                  <legend>録音の音源</legend>
-                  <div className="choices styles" role="radiogroup" aria-label="録音の音源">
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={recSource === 'voice'}
-                      className={recSource === 'voice' ? 'choice is-on' : 'choice'}
-                      disabled={hearing}
-                      onClick={() => setRecSource('voice')}
-                    >
-                      <strong>会議の声</strong>
-                      <span>近くで話す会議・通話向け。マイクの雑音除去を使います。</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={recSource === 'tab'}
-                      className={recSource === 'tab' ? 'choice is-on' : 'choice'}
-                      disabled={hearing}
-                      onClick={() => setRecSource('tab')}
-                    >
-                      <strong>タブの音</strong>
-                      <span>ラジオや動画をブラウザで流しているとき。タブの音声を直接録音します（推奨）。</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={recSource === 'room'}
-                      className={recSource === 'room' ? 'choice is-on' : 'choice'}
-                      disabled={hearing}
-                      onClick={() => setRecSource('room')}
-                    >
-                      <strong>スピーカーをマイクで</strong>
-                      <span>外部のラジオなど。誤った文字が出やすいので、できればタブの音を使ってください。</span>
-                    </button>
-                  </div>
-                </fieldset>
-                <div className="picks" role="group" aria-label="音質">
-                  <button type="button" className={quality === 'wav' ? 'is-on' : ''} onClick={() => setQuality('wav')}>
-                    高音質
-                  </button>
-                  <button type="button" className={quality === 'long' ? 'is-on' : ''} onClick={() => setQuality('long')}>
-                    長時間
-                  </button>
-                </div>
-              </>
+              <div className="picks" role="group" aria-label="音質">
+                <button type="button" className={quality === 'wav' ? 'is-on' : ''} onClick={() => setQuality('wav')}>
+                  高音質
+                </button>
+                <button type="button" className={quality === 'long' ? 'is-on' : ''} onClick={() => setQuality('long')}>
+                  長時間
+                </button>
+              </div>
             ) : null}
             {peaks.length > 0 ? (
               <canvas

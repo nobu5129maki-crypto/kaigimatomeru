@@ -9,7 +9,6 @@ import {
   meetingMicConstraints,
   mergeHeard,
   pickRecordingFormat,
-  roomMicConstraints,
   speechCovers,
 } from './capture'
 
@@ -55,13 +54,6 @@ describe('録音の文字', () => {
   it('自分の声を聞いているあいだの端末内の文字は足さない', () => {
     expect(speechCovers([1000], 1500, 800)).toBe(true)
     expect(speechCovers([1000], 5000, 800)).toBe(false)
-  })
-
-  it('ラジオを消す処理をマイクで切る', () => {
-    const audio = roomMicConstraints()
-    expect(audio.echoCancellation).toBe(false)
-    expect(audio.noiseSuppression).toBe(false)
-    expect(audio.autoGainControl).toBe(true)
   })
 
   it('会議の声はマイクの雑音除去を使う', () => {

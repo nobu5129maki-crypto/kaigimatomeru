@@ -1,4 +1,4 @@
-import { mergeHeard, openAudioStream, pickRecordingFormat, type RecSource } from './capture'
+import { mergeHeard, openMeetingMic, pickRecordingFormat } from './capture'
 import { LiveEar } from './ear'
 
 export const PEAK_MS = 100
@@ -84,7 +84,6 @@ export function skipTo(peaks: number[], atMs: number, floor = 0.045): number | n
 
 export class FieldRecorder {
   quality: RecQuality = 'wav'
-  source: RecSource = 'voice'
   private mode: RecQuality = 'wav'
   private listener: Listener
   private generation = 0
@@ -145,16 +144,10 @@ export class FieldRecorder {
     this.listener.onPhase('live', 0)
     let stream: MediaStream
     try {
-      stream = await openAudioStream(this.source)
-    } catch (error) {
+      stream = await openMeetingMic()
+    } catch {
       if (this.generation !== generation) return ''
       this.failStart()
-      const code = error instanceof Error ? error.message : ''
-      if (code === 'tab-unsupported') return 'このブラウザはタブの音の録音に対応していません。ChromeまたはEdgeで開いてください。'
-      if (code === 'tab-no-audio') {
-        return 'タブの音声が選ばれませんでした。共有画面で「タブ」を選び、音を共有してください。'
-      }
-      if (this.source === 'tab') return 'タブの音の録音を始められませんでした。もう一度、画面共有でタブと音声を選んでください。'
       return 'マイクを開けませんでした。ブラウザの設定で許可してください。'
     }
     if (this.generation !== generation || this.phase !== 'live') {
@@ -163,7 +156,7 @@ export class FieldRecorder {
     }
     this.stream = stream
     this.liveText = ''
-    if (this.source === 'voice' && this.listener.onTranscript) {
+    if (this.listener.onTranscript) {
       const ear = new LiveEar({
         onPartial: (text) => {
           if (!text.trim()) return
@@ -204,16 +197,10 @@ export class FieldRecorder {
     this.pumpLevel()
     document.addEventListener('visibilitychange', this.onVisible)
     void this.claimWake()
-    const sourceNote =
-      this.source === 'tab'
-        ? 'タブの音をそのまま録音しています。ラジオや動画の聞き取りに向きます。'
-        : this.source === 'room'
-          ? 'スピーカーの音をマイクで拾っています。会議の声のほうが安定します。'
-          : '会議の声向けにマイクを調整しています。'
     this.listener.onNote(
       this.mode === 'wav'
-        ? `${sourceNote} 48kHz、16bitのWAVです。`
-        : `${sourceNote} 容量を抑えて録音しています。`,
+        ? '会議向けにマイクを調整して、48kHz・16bitのWAVで録音しています。'
+        : '会議向けにマイクを調整し、容量を抑えて録音しています。',
     )
     return ''
   }

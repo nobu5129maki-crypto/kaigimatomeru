@@ -33,23 +33,12 @@ export function unreliableTranscriptReason(text: string, durationSec: number): s
   return null
 }
 
-export function unreliableTranscriptNote(reason: string, source: string): string {
-  const viaRoom = source === 'room'
-  const viaTab = source === 'tab'
+export function unreliableTranscriptNote(reason: string): string {
   if (reason === 'hallucination' || reason === 'repeat') {
-    if (viaRoom) {
-      return 'スピーカーをマイクで拾った録音では、ラジオやBGM向けの誤った文字が出やすいです。「タブの音」で録り直すか、会話のときは「会議の声」を選んでください。'
-    }
-    if (viaTab) {
-      return '聞き取り結果が不自然です。音が小さすぎないか、別タブの音が混ざっていないか確認してから、もう一度まとめてください。'
-    }
-    return '聞き取り結果が不自然です。録音を再生して内容と合うか確認し、合わなければ録り直すか、録音ファイルを開き直してください。'
+    return '聞き取り結果が不自然です。録音を再生して内容と合うか確認し、合わなければ静かな場所でマイクに近づいて録り直してください。'
   }
   if (reason === 'short' || reason === 'sparse') {
-    if (viaRoom) {
-      return '音声は録れていますが、文字がほとんど出ていません。ラジオは「タブの音」、会議は「会議の声」での録音を試してください。'
-    }
-    return '音声に比べて文字が少なすぎます。マイクや音量、録音の音源を確認してからもう一度まとめてください。'
+    return '音声に比べて文字が少なすぎます。マイクの許可、音量、周囲の雑音を確認してからもう一度まとめてください。'
   }
   return '聞き取りに不安があります。音声を再生して確認してからまとめを使ってください。'
 }

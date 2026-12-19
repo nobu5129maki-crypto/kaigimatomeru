@@ -47,9 +47,21 @@ export function normalizePcmLevel(pcm: Float32Array): Float32Array {
   return out
 }
 
+function removeDcOffset(pcm: Float32Array): Float32Array {
+  if (pcm.length === 0) return pcm
+  let sum = 0
+  for (let i = 0; i < pcm.length; i += 1) sum += pcm[i]
+  const mean = sum / pcm.length
+  if (Math.abs(mean) < 1e-5) return pcm
+  const out = new Float32Array(pcm.length)
+  for (let i = 0; i < pcm.length; i += 1) out[i] = pcm[i] - mean
+  return out
+}
+
 export function preparePcmForWhisper(pcm: Float32Array): Float32Array {
-  const trimmed = trimSilence(pcm)
-  return normalizePcmLevel(trimmed.length > 0 ? trimmed : pcm)
+  const dc = removeDcOffset(pcm)
+  const trimmed = trimSilence(dc)
+  return normalizePcmLevel(trimmed.length > 0 ? trimmed : dc)
 }
 
 export function centerSpeech(pcm: Float32Array): Float32Array {
