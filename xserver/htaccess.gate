@@ -1,0 +1,17 @@
+DirectoryIndex gate.php
+Options -Indexes
+
+RewriteEngine On
+RewriteRule ^gate\.php$ - [L]
+RewriteRule ^(assets|icons)/ - [L]
+RewriteRule ^(sw\.js|manifest\.webmanifest|icon\.png|apple-touch-icon\.png|favicon\.ico)$ - [L]
+RewriteRule ^ gate.php [L,QSA]
+
+<FilesMatch "^(?!gate\.php$).*\.(php|phtml|ini|log)$">
+  Require all denied
+</FilesMatch>
+
+<IfModule mod_headers.c>
+  Header set X-Content-Type-Options "nosniff"
+  Header set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
