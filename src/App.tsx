@@ -330,6 +330,12 @@ export function App() {
       },
       onMarks: (next) => setMarks(next),
       onNote: (note) => setRecNote(note),
+      onTranscript: (text) => {
+        if (text.trim()) {
+          setTranscript(text)
+          heardModeRef.current = ''
+        }
+      },
       onAudio: (take) => {
         if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current)
         if (!take) {
@@ -343,8 +349,6 @@ export function App() {
         audioUrlRef.current = url
         setAudioUrl(url)
         setAudioExt(take.extension)
-        setTranscript('')
-        heardModeRef.current = ''
         setPlayMs(0)
       },
     })
@@ -935,6 +939,12 @@ export function App() {
               </p>
             ) : null}
             {recNote ? <p className="rec-status">{recNote}</p> : null}
+            {transcript.trim() && (phase !== 'idle' || audioUrl) ? (
+              <p className="fine live-transcript" aria-live="polite">
+                聞き取り（参考）：{transcript.length > 280 ? `${transcript.slice(0, 280)}…` : transcript}
+                {phase !== 'idle' ? '　まとめるときに、録音からあらためて聞き直します。' : ''}
+              </p>
+            ) : null}
             {audioUrl ? (
               <div className="take noprint">
                 <audio

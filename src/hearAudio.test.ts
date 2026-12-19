@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { centerSpeech, needsSecondListen, preferHeard } from './hearAudio'
+import { centerSpeech, needsSecondListen, preferHeard, preparePcmForWhisper, trimSilence } from './hearAudio'
 
 describe('聞き直し', () => {
+  it('無音を除いてから音量を整える', () => {
+    const pcm = new Float32Array(16000 * 2)
+    pcm.set([0, 0, 0.5, 0.5, 0.4, 0.3], 16000)
+    const prepped = preparePcmForWhisper(pcm)
+    expect(prepped.length).toBeLessThan(pcm.length)
+    let peak = 0
+    for (const v of prepped) peak = Math.max(peak, Math.abs(v))
+    expect(peak).toBeGreaterThan(0.2)
+    const quiet = trimSilence(new Float32Array(16000 * 3))
+    expect(quiet.length).toBeGreaterThan(0)
+  })
+
   it('短い音は30秒の中央へ置く', () => {
     const pcm = Float32Array.from([0.2, 0.4, 0.6])
     const placed = centerSpeech(pcm)

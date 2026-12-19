@@ -72,7 +72,8 @@ export function meetingMicConstraints(): MediaTrackConstraints {
     autoGainControl: true,
     channelCount: 1,
     sampleRate: { ideal: 48000 },
-  }
+    voiceIsolation: true,
+  } as MediaTrackConstraints
 }
 
 /** スピーカー・ラジオをマイクで拾うとき（エコー除去オフ）。精度はタブの音より落ちやすい。 */

@@ -1,4 +1,5 @@
-import { cleanHeard, downsample, normalizeUtterance, pcmEnergy } from './ear'
+import { cleanHeard, downsample, pcmEnergy } from './ear'
+import { preparePcmForWhisper } from './hearAudio'
 import { finishHearing, MAX_MEETING_SECONDS, planHearing, pushHearing } from './meeting'
 import { chooseWords } from './wordChoice'
 
@@ -102,9 +103,7 @@ export class FileEar {
           : `無音の位置で区切って原稿を書いています（${index + 1}/${pieces.length}）。音声はこの端末の外へ送りません。`,
         ...span,
       })
-      const heard = cleanHeard(
-        await this.hear(normalizeUtterance(pcm.subarray(piece.start, piece.end)), broadcast ? 2 : 1),
-      )
+      const heard = cleanHeard(await this.hear(preparePcmForWhisper(pcm.subarray(piece.start, piece.end)), 2))
       if (!heard) continue
       draft = pushHearing(draft, heard, piece)
     }

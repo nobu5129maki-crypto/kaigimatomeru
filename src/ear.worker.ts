@@ -1,5 +1,5 @@
 import { env, pipeline } from '@huggingface/transformers'
-import { centerSpeech, needsSecondListen, preferHeard } from './hearAudio'
+import { centerSpeech, needsSecondListen, preferHeard, preparePcmForWhisper } from './hearAudio'
 
 env.allowLocalModels = false
 env.useBrowserCache = true
@@ -71,17 +71,18 @@ scope.onmessage = (event) => {
   if (data.type !== 'hear') return
   warm()
     .then(async () => {
-      const beams = wantAccurate ? 2 : data.beams === 2 ? 2 : 1
+      const beams = wantAccurate || data.beams === 2 ? 2 : 1
       const options = {
         language: 'japanese',
         task: 'transcribe' as const,
         do_sample: false as const,
         num_beams: beams,
       }
-      const first = await transcriber?.(data.pcm, options)
+      const ready = preparePcmForWhisper(data.pcm)
+      const first = await transcriber?.(ready, options)
       let text = typeof first === 'string' ? first : (first?.text ?? '')
-      if (needsSecondListen(data.pcm, text)) {
-        const again = await transcriber?.(centerSpeech(data.pcm), options)
+      if (needsSecondListen(ready, text)) {
+        const again = await transcriber?.(centerSpeech(ready), options)
         const retry = typeof again === 'string' ? again : (again?.text ?? '')
         text = preferHeard(text, retry)
       }

@@ -399,7 +399,7 @@ export class LiveEar {
     this.busy = true
     this.activeJob = job
     const copy = new Float32Array(job.pcm)
-    this.worker.postMessage({ type: 'hear', id: job.id, pcm: copy, final: job.final, beams: 1 }, [copy.buffer])
+    this.worker.postMessage({ type: 'hear', id: job.id, pcm: copy, final: job.final, beams: 2 }, [copy.buffer])
   }
 
   private disconnectNodes(): void {

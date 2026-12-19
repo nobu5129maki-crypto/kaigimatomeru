@@ -1,4 +1,5 @@
-import { openAudioStream, pickRecordingFormat, type RecSource } from './capture'
+import { mergeHeard, openAudioStream, pickRecordingFormat, type RecSource } from './capture'
+import { LiveEar } from './ear'
 
 export const PEAK_MS = 100
 
@@ -14,6 +15,7 @@ type Listener = {
   onMarks: (marks: RecMark[]) => void
   onNote: (note: string) => void
   onAudio: (take: RecTake | null) => void
+  onTranscript?: (text: string) => void
 }
 
 type WakeLock = { release: () => Promise<void> }
@@ -112,6 +114,8 @@ export class FieldRecorder {
   private clockTimer = 0
   private waveTimer = 0
   private wake: WakeLock | null = null
+  private ear: LiveEar | null = null
+  private liveText = ''
   private onVisible = () => {
     if (document.visibilityState === 'visible' && this.phase !== 'idle') void this.claimWake()
   }
@@ -158,6 +162,29 @@ export class FieldRecorder {
       return ''
     }
     this.stream = stream
+    this.liveText = ''
+    if (this.source === 'voice' && this.listener.onTranscript) {
+      const ear = new LiveEar({
+        onPartial: (text) => {
+          if (!text.trim()) return
+          const merged = mergeHeard(this.liveText, text)
+          if (merged !== this.liveText) {
+            this.liveText = merged
+            this.listener.onTranscript?.(this.liveText)
+          }
+        },
+        onFinal: (text, _at, _ms) => {
+          const merged = mergeHeard(this.liveText, text)
+          if (merged !== this.liveText) {
+            this.liveText = merged
+            this.listener.onTranscript?.(this.liveText)
+          }
+        },
+        onStatus: () => {},
+      })
+      this.ear = ear
+      ear.open(stream)
+    }
     this.openGraph(stream)
     const lead = performance.now() - this.markAt
     this.markAt = performance.now()
@@ -195,6 +222,7 @@ export class FieldRecorder {
     if (this.phase !== 'live') return
     this.ranMs += performance.now() - this.markAt
     this.phase = 'paused'
+    this.ear?.pause()
     if (this.recorder?.state === 'recording' && typeof this.recorder.pause === 'function') this.recorder.pause()
     this.emitPhase()
     this.listener.onNote('一時停止中です。録音はそのまま残っています。')
@@ -204,6 +232,7 @@ export class FieldRecorder {
     if (this.phase !== 'paused') return
     this.phase = 'live'
     this.markAt = performance.now()
+    this.ear?.resume()
     if (this.recorder?.state === 'paused' && typeof this.recorder.resume === 'function') this.recorder.resume()
     this.emitPhase()
     this.listener.onNote(this.mode === 'wav' ? '高音質の録音を続けています。' : '録音を続けています。')
@@ -224,6 +253,8 @@ export class FieldRecorder {
     this.clearTimers()
     this.generation += 1
     this.phase = 'idle'
+    await this.ear?.close()
+    this.ear = null
     const take = await this.finishTake()
     this.releaseGraph()
     this.releaseHardware()
@@ -265,6 +296,8 @@ export class FieldRecorder {
 
   private destroyQuiet(): void {
     this.clearTimers()
+    this.ear?.shutdown()
+    this.ear = null
     this.releaseGraph()
     this.recorder = null
     this.releaseHardware()
