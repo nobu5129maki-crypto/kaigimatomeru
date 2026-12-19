@@ -15,7 +15,9 @@ import { isEarHubReady, onEarHubProgress, warmEar } from './earHub'
 import { applyDraft, draftKey, isDraft, snapshot, type DraftBody } from './draft'
 import { docxBlob, downloadBlob, fileStem, markdownDocument, shareFile, textBlob } from './files'
 import { Manuscript } from './Manuscript'
+import { activeCueIndex, cuesForPlayback, formatCueClock, type TimedCue } from './cues'
 import { decodeTo16k, FileEar, isAudioFile, limitPcm } from './fileEar'
+import { hearReviewHeadline, reviewHeardText, type HearReview } from './hearReview'
 import {
   FieldRecorder,
   formatBytes,
@@ -25,7 +27,6 @@ import {
   type RecQuality,
 } from './studio'
 import { emptyRoster, rememberRoster, type Roster } from './roster'
-import { unreliableTranscriptNote, unreliableTranscriptReason } from './transcriptQuality'
 import {
   LENGTHS,
   STYLE_GROUPS,
@@ -226,6 +227,9 @@ export function App() {
   const [date, setDate] = useState(todayIso)
   const [attendees, setAttendees] = useState('')
   const [transcript, setTranscript] = useState('')
+  const [cues, setCues] = useState<TimedCue[]>([])
+  const [durationMs, setDurationMs] = useState(0)
+  const [hearReview, setHearReview] = useState<HearReview | null>(null)
   const [phase, setPhase] = useState<RecPhase>('idle')
   const [elapsed, setElapsed] = useState(0)
   const [quality, setQuality] = useState<RecQuality>(loadQuality)
@@ -394,6 +398,7 @@ export function App() {
           heardModeRef.current = ''
         }
       },
+      onCues: (next) => setCues(next),
       onAudio: (take) => {
         if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current)
         if (!take) {
@@ -499,6 +504,9 @@ export function App() {
     }
     setDoc(null)
     setTranscript('')
+    setCues([])
+    setHearReview(null)
+    setDurationMs(0)
     heardModeRef.current = ''
     setPlayMs(0)
     if (audioUrlRef.current) URL.revokeObjectURL(audioUrlRef.current)
@@ -523,6 +531,7 @@ export function App() {
 
   async function stopRecording() {
     await recorderRef.current?.stop()
+    if (audioBlobRef.current) void reviewRecording()
   }
 
   async function saveAudio() {
@@ -554,6 +563,9 @@ export function App() {
     setAudioUrl(url)
     setAudioExt(file.name.split('.').pop()?.toLowerCase() || 'wav')
     setTranscript('')
+    setCues([])
+    setHearReview(null)
+    setDurationMs(0)
     heardModeRef.current = ''
     setPeaks([])
     peaksRef.current = []
@@ -561,11 +573,14 @@ export function App() {
     setBytes(file.size)
     setPlayMs(0)
     setDoc(null)
-    setNotice('録音を開きました。まとめ方を選んで、この録音をまとめるを押してください。')
+    setNotice('録音を開きました。聞き直しと品質チェックをしています。')
+    void reviewRecording()
   }
 
   function keepSpeakers(next: boolean) {
     setSpeakers(next)
+    heardModeRef.current = ''
+    setHearReview(null)
     try {
       localStorage.setItem(SPEAKER_KEY, next ? 'on' : 'off')
     } catch {
@@ -605,79 +620,98 @@ export function App() {
     }, 60)
   }
 
+  async function reviewRecording(force = false): Promise<string> {
+    if (!audioBlobRef.current) return transcript.trim()
+    const speakerMode = speakers ? 'on' : 'off'
+    if (!force && hearReview?.text && heardModeRef.current === speakerMode) return hearReview.text
+    const fallbackTranscript = transcript.trim()
+    setHearing(true)
+    setBar(3)
+    barCapRef.current = 8
+    setNotice('録音を聞き直し、品質を確認しています。')
+    let limited: { pcm: Float32Array; trimmed: boolean }
+    try {
+      const pcm = await decodeTo16k(await audioBlobRef.current.arrayBuffer())
+      limited = limitPcm(pcm, 16000)
+    } catch {
+      setHearing(false)
+      setBar(0)
+      barCapRef.current = 8
+      setNotice('この録音はブラウザが読めませんでした。mp3、m4a、wavにしてから開いてください。')
+      return fallbackTranscript
+    }
+    try {
+      fileEarRef.current ??= new FileEar((update) => {
+        setNotice(update.note)
+        barCapRef.current = Math.max(barCapRef.current, update.cap * 100)
+        setBar((current) => Math.max(current, update.ratio * 100))
+      })
+      const heard = await fileEarRef.current.transcribe(limited.pcm, { speakers })
+      let text = heard.text.trim()
+      const durationSec = limited.pcm.length / 16000
+      setDurationMs(Math.round(durationSec * 1000))
+      let extra = heard.note
+      if (!text && fallbackTranscript) {
+        text = fallbackTranscript
+        extra = [extra, '録音からの聞き直しはできませんでした。録音中に出ていた文字起こしで確認します。']
+          .filter(Boolean)
+          .join(' ')
+      }
+      const review = reviewHeardText(text, durationSec, extra)
+      if (limited.trimmed) {
+        review.note = [review.note, '先頭の3時間までを書き起こしました。'].filter(Boolean).join(' ')
+      }
+      heardModeRef.current = speakerMode
+      setTranscript(text)
+      setCues(heard.cues.length > 0 ? heard.cues : cuesForPlayback([], text, durationSec * 1000))
+      setHearReview(review)
+      setNotice('')
+      return text
+    } catch (error) {
+      fileEarRef.current?.close()
+      fileEarRef.current = null
+      if (fallbackTranscript) {
+        const durationSec = limited.pcm.length / 16000
+        const review = reviewHeardText(
+          fallbackTranscript,
+          durationSec,
+          '録音からの聞き直しはできませんでした。録音中に出ていた文字起こしで確認します。',
+        )
+        setHearReview(review)
+        setCues(cuesForPlayback(cues, fallbackTranscript, durationSec * 1000))
+        setNotice('')
+        return fallbackTranscript
+      }
+      const timedOut = error instanceof Error && error.message === 'timeout'
+      setNotice(
+        timedOut
+          ? '聞き直しが時間内に終わりませんでした。短い録音でもう一度試してください。会議の音声自体は送りません。'
+          : '聞き直しができませんでした。通信できる状態でもう一度試してください。会議の音声自体は送りません。',
+      )
+      return ''
+    } finally {
+      setHearing(false)
+      setBar(0)
+      barCapRef.current = 8
+    }
+  }
+
   async function runSummary() {
     if (phase !== 'idle' || hearing) return
     keepNames()
-    const speakerMode = speakers ? 'on' : 'off'
-    const fallbackTranscript = transcript.trim()
-    let text = fallbackTranscript
-    let trimmed = false
-    let speakerNote = ''
-    let hearFallbackNote = ''
+    let text = transcript.trim()
     if (audioBlobRef.current) {
-      setHearing(true)
-      setDoc(null)
-      setBar(3)
-      barCapRef.current = 8
-      setNotice('原稿を書いています。')
-      showResult()
-      let limited: { pcm: Float32Array; trimmed: boolean }
-      try {
-        const pcm = await decodeTo16k(await audioBlobRef.current.arrayBuffer())
-        limited = limitPcm(pcm, 16000)
-      } catch {
-        setHearing(false)
-        setBar(0)
-        barCapRef.current = 8
-        setNotice('この録音はブラウザが読めませんでした。mp3、m4a、wavにしてから開いてください。')
-        return
-      }
-      try {
-        fileEarRef.current ??= new FileEar((update) => {
-          setNotice(update.note)
-          barCapRef.current = Math.max(barCapRef.current, update.cap * 100)
-          setBar((current) => Math.max(current, update.ratio * 100))
-        })
-        const heard = await fileEarRef.current.transcribe(limited.pcm, { speakers })
-        text = heard.text.trim()
-        const durationSec = limited.pcm.length / 16000
-        const unreliable = unreliableTranscriptReason(text, durationSec)
-        speakerNote = [heard.note, unreliable ? unreliableTranscriptNote(unreliable) : '']
-          .filter(Boolean)
-          .join(' ')
-        if (!text && fallbackTranscript) {
-          text = fallbackTranscript
-          hearFallbackNote = '録音からの聞き直しはできませんでした。録音中に出ていた文字起こしでまとめます。'
-        }
-        if (!text) {
-          setNotice('声が聞き取れませんでした。もう一度録音するか、別のファイルを開いてください。')
-          return
-        }
-        heardModeRef.current = speakerMode
-        setTranscript(text)
-        trimmed = limited.trimmed
-      } catch (error) {
-        fileEarRef.current?.close()
-        fileEarRef.current = null
-        if (fallbackTranscript) {
-          text = fallbackTranscript
-          hearFallbackNote = '録音からの聞き直しはできませんでした。録音中に出ていた文字起こしでまとめます。'
-        } else {
-          const timedOut = error instanceof Error && error.message === 'timeout'
-          setNotice(
-            timedOut
-              ? 'まとめが時間内に終わりませんでした。短い録音でもう一度試してください。会議の音声自体は送りません。'
-              : '原稿を書けませんでした。通信できる状態でもう一度まとめるを押してください。会議の音声自体は送りません。',
-          )
-          return
-        }
-      } finally {
-        setHearing(false)
-        setBar(0)
-        barCapRef.current = 8
+      const speakerMode = speakers ? 'on' : 'off'
+      if (!hearReview || heardModeRef.current !== speakerMode) {
+        text = (await reviewRecording()).trim()
+      } else {
+        text = hearReview.text || text
       }
     }
-    if (!text) return
+    if (!text) {
+      setNotice('まとめられる文字がありません。録音を聞き直すか、文字を用意してください。')
+      return
+    }
     const picked = summarySelection()
     let next: SummaryResult
     try {
@@ -698,7 +732,7 @@ export function App() {
     const itemId = `${Date.now()}`
     openDraft(next, draftKey(next), next.charCount > 0 ? itemId : '')
     setSigned(signatureOf({ transcript: text, title, date, attendees, length: picked.length, styles: picked.styles }))
-    const bits = [hearFallbackNote, trimmed ? '先頭の3時間までを書き起こしました。' : '', speakerNote, next.note].filter(Boolean)
+    const bits = [hearReview?.note, next.note].filter(Boolean)
     setNotice(bits.join(''))
     showResult()
     if (next.charCount > 0) {
@@ -728,6 +762,15 @@ export function App() {
     if (!audio || !Number.isFinite(audio.duration)) return
     audio.currentTime = Math.min(audio.duration, Math.max(0, ms / 1000))
     setPlayMs(audio.currentTime * 1000)
+  }
+
+  function playFrom(ms: number) {
+    seekAudio(ms)
+    const audio = audioRef.current
+    if (!audio) return
+    void audio.play().catch(() => {
+      setNotice('再生できませんでした。再生ボタンを押してから、もう一度文字を押してください。')
+    })
   }
 
   function followPlayback() {
@@ -1010,10 +1053,47 @@ export function App() {
             ) : null}
             {recNote ? <p className="rec-status">{recNote}</p> : null}
             {transcript.trim() && (phase !== 'idle' || audioUrl) ? (
-              <p className="fine live-transcript" aria-live="polite">
-                聞き取り（参考）：{transcript.length > 280 ? `${transcript.slice(0, 280)}…` : transcript}
-                {phase !== 'idle' ? '　まとめるときに、録音からあらためて聞き直します。' : ''}
+              <div className="cue-panel">
+                <p className="fine">
+                  {audioUrl && phase === 'idle'
+                    ? '文字を押すと、その位置から録音を再生します。'
+                    : '聞き取り（参考）'}
+                </p>
+                {audioUrl && phase === 'idle' ? (
+                  <ol className="cues">
+                    {cuesForPlayback(cues, transcript, durationMs || playMs).map((cue, index) => {
+                      const current = activeCueIndex(cuesForPlayback(cues, transcript, durationMs || playMs), playMs) === index
+                      return (
+                        <li key={`${cue.startMs}-${index}`}>
+                          <button
+                            type="button"
+                            className={current ? 'cue is-on' : 'cue'}
+                            onClick={() => playFrom(cue.startMs)}
+                          >
+                            <span className="cue-time">{formatCueClock(cue.startMs)}</span>
+                            <span>{cue.text}</span>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ol>
+                ) : (
+                  <p className="fine live-transcript" aria-live="polite">
+                    {transcript.length > 280 ? `${transcript.slice(0, 280)}…` : transcript}
+                  </p>
+                )}
+              </div>
+            ) : null}
+            {hearReview && phase === 'idle' ? (
+              <p className={hearReview.ok ? 'notice' : 'alert'} aria-live="polite">
+                {hearReviewHeadline(hearReview)}
+                {hearReview.note ? ` ${hearReview.note}` : ''}
               </p>
+            ) : null}
+            {audioUrl && phase === 'idle' ? (
+              <button type="button" className="ghost" disabled={hearing} onClick={() => void reviewRecording(true)}>
+                もう一度聞き直す
+              </button>
             ) : null}
             {audioUrl ? (
               <div className="take noprint">
@@ -1022,6 +1102,10 @@ export function App() {
                   controls
                   src={audioUrl}
                   preload="metadata"
+                  onLoadedMetadata={(event) => {
+                    const seconds = event.currentTarget.duration
+                    if (Number.isFinite(seconds) && seconds > 0) setDurationMs(Math.round(seconds * 1000))
+                  }}
                   onTimeUpdate={followPlayback}
                 />
                 {peaks.length > 0 ? (
@@ -1152,7 +1236,7 @@ export function App() {
           </p>
           {revised ? <p className="alert">直した原稿があります。もう一度まとめると、直した文は置き換わります。</p> : null}
           <button type="button" className="summarize" disabled={!canSummarize} onClick={() => void runSummary()}>
-            {hearing ? 'まとめています' : phase !== 'idle' ? '録音を止めてからまとめます' : 'この録音をまとめる'}
+            {hearing ? '聞き直しています' : phase !== 'idle' ? '録音を止めてからまとめます' : 'この録音をまとめる'}
           </button>
         </section>
 

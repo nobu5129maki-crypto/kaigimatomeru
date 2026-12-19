@@ -277,6 +277,36 @@ button {
 }
 .take audio { width: 100%; }
 .take button { justify-self: start; }
+.cue-panel { margin-top: 10px; }
+.cues {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 16rem;
+  overflow: auto;
+}
+.cue {
+  width: 100%;
+  display: grid;
+  grid-template-columns: 3.2rem 1fr;
+  gap: 8px;
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid #e4d8c8;
+  background: #fffaf4;
+}
+.cue.is-on {
+  border-color: var(--seal);
+  background: #fff1ea;
+}
+.cue-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-weight: 700;
+}
 
 fieldset {
   margin: 0 0 12px;

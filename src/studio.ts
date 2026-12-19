@@ -1,4 +1,5 @@
 import { mergeHeard, openMeetingMic, pickRecordingFormat } from './capture'
+import type { TimedCue } from './cues'
 import { LiveEar } from './ear'
 
 export const PEAK_MS = 100
@@ -16,6 +17,7 @@ type Listener = {
   onNote: (note: string) => void
   onAudio: (take: RecTake | null) => void
   onTranscript?: (text: string) => void
+  onCues?: (cues: TimedCue[]) => void
 }
 
 type WakeLock = { release: () => Promise<void> }
@@ -116,6 +118,7 @@ export class FieldRecorder {
   private wake: WakeLock | null = null
   private ear: LiveEar | null = null
   private liveText = ''
+  private liveCues: TimedCue[] = []
   private onVisible = () => {
     if (document.visibilityState === 'visible' && this.phase !== 'idle') void this.claimWake()
   }
@@ -138,6 +141,7 @@ export class FieldRecorder {
     this.peakMax = 0
     this.marks = []
     this.markSeq = 0
+    this.liveCues = []
     this.mode = this.quality
     this.phase = 'live'
     this.ranMs = 0
@@ -157,6 +161,7 @@ export class FieldRecorder {
     }
     this.stream = stream
     this.liveText = ''
+    this.liveCues = []
     this.openGraph(stream)
     if (this.listener.onTranscript) {
       const ear = new LiveEar({
@@ -168,12 +173,13 @@ export class FieldRecorder {
             this.listener.onTranscript?.(this.liveText)
           }
         },
-        onFinal: (text, _at, _ms) => {
+        onFinal: (text, capturedAt, audioMs) => {
           const merged = mergeHeard(this.liveText, text)
           if (merged !== this.liveText) {
             this.liveText = merged
             this.listener.onTranscript?.(this.liveText)
           }
+          this.pushLiveCue(text, capturedAt, audioMs)
         },
         onStatus: () => {},
       })
@@ -271,6 +277,20 @@ export class FieldRecorder {
   private elapsedMs(): number {
     const extra = this.phase === 'live' ? performance.now() - this.markAt : 0
     return this.ranMs + extra
+  }
+
+  private recordingMsAt(at: number): number {
+    if (this.phase === 'live') return Math.max(0, this.ranMs + (at - this.markAt))
+    return Math.max(0, this.ranMs)
+  }
+
+  private pushLiveCue(text: string, capturedAt: number, audioMs: number): void {
+    const spoken = text.trim()
+    if (!spoken) return
+    const endMs = this.recordingMsAt(capturedAt)
+    const startMs = Math.max(0, endMs - Math.max(0, audioMs))
+    this.liveCues = [...this.liveCues, { startMs, endMs: Math.max(startMs, endMs), text: spoken }]
+    this.listener.onCues?.(this.liveCues.slice())
   }
 
   private failStart(): void {

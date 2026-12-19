@@ -1,6 +1,7 @@
 import { cleanHeard, downsample, pcmEnergy } from './ear'
 import { hearEar, onEarHubProgress, warmEar } from './earHub'
 import { preparePcmForWhisper } from './hearAudio'
+import { cueFromSamples, type TimedCue } from './cues'
 import { finishHearing, MAX_MEETING_SECONDS, planHearing, pushHearing } from './meeting'
 import { chooseWords } from './wordChoice'
 
@@ -75,15 +76,19 @@ export class FileEar {
 
   constructor(private onStatus: (update: EarProgress) => void) {}
 
-  async transcribe(pcm: Float32Array, options?: { speakers?: boolean }): Promise<{ text: string; note: string }> {
+  async transcribe(
+    pcm: Float32Array,
+    options?: { speakers?: boolean },
+  ): Promise<{ text: string; note: string; cues: TimedCue[] }> {
     this.ensure()
     await warmEar({ accurate: true })
     this.ready = true
     const plan = planHearing(pcm, TARGET_RATE, Boolean(options?.speakers))
     const floor = 0.005
     const pieces = plan.pieces.filter((piece) => pcmEnergy(pcm.subarray(piece.start, piece.end)) >= floor)
-    if (pieces.length === 0) return { text: '', note: plan.note }
+    if (pieces.length === 0) return { text: '', note: plan.note, cues: [] }
     let draft = { text: '', line: '', label: '' }
+    const cues: TimedCue[] = []
     for (let index = 0; index < pieces.length; index += 1) {
       const piece = pieces[index]
       this.writing = true
@@ -98,9 +103,11 @@ export class FileEar {
       if (slice.length < TARGET_RATE * 0.35) continue
       const heard = cleanHeard(await this.hear(slice, 2))
       if (!heard) continue
+      const spoken = piece.label ? `${piece.label}：${heard}` : heard
+      cues.push(cueFromSamples(piece.start, piece.end, TARGET_RATE, spoken))
       draft = pushHearing(draft, heard, piece)
     }
-    return { text: chooseWords(finishHearing(draft).trim()), note: plan.note }
+    return { text: chooseWords(finishHearing(draft).trim()), note: plan.note, cues }
   }
 
   private ensure(): void {
