@@ -5,6 +5,7 @@ import {
   formatClock,
   inputLevelHint,
   inputLevelNote,
+  inputLevelSignal,
   listMicDevices,
   recordingBlock,
   type InputLevelHint,
@@ -234,6 +235,7 @@ export function App() {
   const [earReady, setEarReady] = useState(isEarHubReady)
   const [levelHint, setLevelHint] = useState<InputLevelHint>('silent')
   const levelRef = useRef(0)
+  const recordLiveSinceRef = useRef(0)
   const [peaks, setPeaks] = useState<number[]>([])
   const [bytes, setBytes] = useState(0)
   const [marks, setMarks] = useState<RecMark[]>([])
@@ -327,11 +329,20 @@ export function App() {
 
   useEffect(() => {
     if (phase !== 'live') {
-      setLevelHint('silent')
+      setLevelHint('good')
       return
     }
+    recordLiveSinceRef.current = performance.now()
     const timer = window.setInterval(() => {
-      setLevelHint(inputLevelHint(levelRef.current))
+      if (phase !== 'live') return
+      const recent = peaksRef.current
+      const wavePeak = recent.length ? Math.max(...recent.slice(-20)) : 0
+      const signal = inputLevelSignal(levelRef.current, wavePeak)
+      if (performance.now() - recordLiveSinceRef.current < 1200) {
+        setLevelHint('good')
+        return
+      }
+      setLevelHint(inputLevelHint(signal))
     }, 350)
     return () => window.clearInterval(timer)
   }, [phase])
@@ -984,7 +995,7 @@ export function App() {
                 <div className="meter" aria-hidden="true">
                   <span ref={meterRef} />
                 </div>
-                {inputLevelNote(levelHint) ? (
+                {phase === 'live' && inputLevelNote(levelHint) ? (
                   <p className="level-hint" aria-live="polite">
                     {inputLevelNote(levelHint)}
                   </p>

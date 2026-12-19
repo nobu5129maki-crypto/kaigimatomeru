@@ -8,6 +8,7 @@ import {
   liveTranscript,
   inputLevelHint,
   inputLevelNote,
+  inputLevelSignal,
   meetingMicConstraints,
   mergeHeard,
   pickRecordingFormat,
@@ -68,7 +69,8 @@ describe('録音の文字', () => {
 
   it('入力レベルに応じた案内を返す', () => {
     expect(inputLevelHint(0)).toBe('silent')
-    expect(inputLevelHint(0.05)).toBe('quiet')
+    expect(inputLevelHint(0.02)).toBe('quiet')
+    expect(inputLevelSignal(0, 0.08)).toBe(0.08)
     expect(inputLevelHint(0.3)).toBe('good')
     expect(inputLevelHint(0.85)).toBe('loud')
     expect(inputLevelHint(0.98)).toBe('clip')

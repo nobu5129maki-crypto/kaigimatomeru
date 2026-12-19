@@ -103,16 +103,23 @@ export async function listMicDevices(): Promise<MicDevice[]> {
   }))
 }
 
+/** メーターと録音波形の頂点の大きい方で判定する（RMSだけだと誤って「無音」になりやすい） */
+export function inputLevelSignal(meter: number, wavePeak: number): number {
+  return Math.max(meter, wavePeak)
+}
+
 export function inputLevelHint(level: number): InputLevelHint {
-  if (level < 0.02) return 'silent'
-  if (level < 0.08) return 'quiet'
+  if (level < 0.012) return 'silent'
+  if (level < 0.06) return 'quiet'
   if (level > 0.95) return 'clip'
   if (level > 0.78) return 'loud'
   return 'good'
 }
 
 export function inputLevelNote(hint: InputLevelHint): string {
-  if (hint === 'silent') return '音が拾えていません。マイクの許可と入力デバイスを確認してください。'
+  if (hint === 'silent') {
+    return 'メーターが動いていません。話してもバーが伸びないときだけ、マイクの選択と許可を確認してください。'
+  }
   if (hint === 'quiet') return '音声が小さめです。マイクに近づくか、OSの入力音量を上げてください。'
   if (hint === 'loud') return '音声が大きめです。マイクを少し離すと聞き取りやすくなります。'
   if (hint === 'clip') return '音が大きすぎます（歪みの恐れ）。マイクを離すか、入力感度を下げてください。'
