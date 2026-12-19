@@ -32,7 +32,7 @@ export const SHAPE_SPECS: Record<ShapeStyleId, ShapeSpec> = {
   titled: {
     label: '見出しをつける',
     hint: '1行目にタイトル（見出し）を1つだけ書く。2行目以降に本文を書く。見出しに番号や装飾は付けない。',
-    order: 'score',
+    order: 'speech',
     lineGranularity: 'unit',
     listCap: 40,
   },
@@ -110,6 +110,11 @@ export const SHAPE_SPECS: Record<ShapeStyleId, ShapeSpec> = {
     order: 'score',
     lineGranularity: 'sentence',
     listCap: 40,
+    slots: [
+      { heading: '要旨', empty: 'なし' },
+      { heading: '本文', empty: 'なし' },
+      { heading: 'やること', empty: 'なし' },
+    ],
   },
 }
 

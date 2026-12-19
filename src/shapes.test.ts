@@ -11,6 +11,15 @@ describe('形の仕様', () => {
     }
   })
 
+  it('報告書は3枠を持つ', () => {
+    expect(getShapeSpec('report')?.slots?.map((slot) => slot.heading)).toEqual(['要旨', '本文', 'やること'])
+  })
+
+  it('見出しをつけると時系列は発話順にする', () => {
+    expect(getShapeSpec('titled')?.order).toBe('speech')
+    expect(getShapeSpec('timeline')?.order).toBe('speech')
+  })
+
   it('5W1H は6枠を持つ', () => {
     expect(getShapeSpec('fivew')?.slots?.map((slot) => slot.heading)).toEqual([
       '何を',

@@ -277,6 +277,7 @@ export function App() {
   const audioFileRef = useRef<HTMLInputElement>(null)
   const heardModeRef = useRef('')
   const draftIdRef = useRef('')
+  const reviewGenRef = useRef(0)
 
   const micBlock = recordingBlock()
 
@@ -490,7 +491,11 @@ export function App() {
   }
 
   async function startRecording() {
-    if (hearing) return
+    reviewGenRef.current += 1
+    fileEarRef.current?.close()
+    fileEarRef.current = null
+    setHearing(false)
+    setBar(0)
     setRecError('')
     setNotice('')
     keepNames()
@@ -627,6 +632,7 @@ export function App() {
     const speakerMode = speakers ? 'on' : 'off'
     if (!force && hearReview?.text && heardModeRef.current === speakerMode) return hearReview.text
     const fallbackTranscript = transcript.trim()
+    const gen = ++reviewGenRef.current
     setHearing(true)
     setBar(3)
     barCapRef.current = 8
@@ -636,12 +642,14 @@ export function App() {
       const pcm = await decodeTo16k(await audioBlobRef.current.arrayBuffer())
       limited = limitPcm(pcm, 16000)
     } catch {
+      if (gen !== reviewGenRef.current) return fallbackTranscript
       setHearing(false)
       setBar(0)
       barCapRef.current = 8
       setNotice('この録音はブラウザが読めませんでした。mp3、m4a、wavにしてから開いてください。')
       return fallbackTranscript
     }
+    if (gen !== reviewGenRef.current) return fallbackTranscript
     try {
       fileEarRef.current ??= new FileEar((update) => {
         setNotice(update.note)
@@ -649,6 +657,7 @@ export function App() {
         setBar((current) => Math.max(current, update.ratio * 100))
       })
       const heard = await fileEarRef.current.transcribe(limited.pcm, { speakers })
+      if (gen !== reviewGenRef.current) return fallbackTranscript
       let text = heard.text.trim()
       const durationSec = limited.pcm.length / 16000
       setDurationMs(Math.round(durationSec * 1000))
@@ -670,6 +679,7 @@ export function App() {
       setNotice('')
       return text
     } catch (error) {
+      if (gen !== reviewGenRef.current) return fallbackTranscript
       fileEarRef.current?.close()
       fileEarRef.current = null
       if (fallbackTranscript) {
@@ -692,9 +702,11 @@ export function App() {
       )
       return ''
     } finally {
-      setHearing(false)
-      setBar(0)
-      barCapRef.current = 8
+      if (gen === reviewGenRef.current) {
+        setHearing(false)
+        setBar(0)
+        barCapRef.current = 8
+      }
     }
   }
 
@@ -933,7 +945,7 @@ export function App() {
                 <button
                   type="button"
                   className="record"
-                  disabled={hearing || Boolean(micBlock) || !earReady}
+                  disabled={Boolean(micBlock)}
                   onClick={() => void startRecording()}
                   aria-pressed="false"
                 >
@@ -1017,7 +1029,7 @@ export function App() {
                 </div>
                 {!earReady ? (
                   <p className="fine" aria-live="polite">
-                    文字起こしの準備をしています（{earWarmPct}%）
+                    録音はすぐに始められます。文字起こしの準備をしています（{earWarmPct}%）
                     {earWarmPct >= 100 ? '…' : ''}
                   </p>
                 ) : (

@@ -383,13 +383,55 @@ function pointBonus(text: string, index: number, total: number): number {
   return bonus
 }
 
+function spokenKindBody(text: string): string {
+  return text.replace(/^[^：:\n]{1,16}[：:]/, '')
+}
+
+/** 結論・報告書の要旨に使う、はっきりした決定だけ。 */
+export function isClearDecision(text: string): boolean {
+  const body = spokenKindBody(text)
+  return /決定は|決定事項|に決定|を決定|で決定|承認しました|了承しました|合意しました|可決/.test(body)
+}
+
+function isAgreedPoint(text: string): boolean {
+  const body = spokenKindBody(text)
+  return isClearDecision(text) || /賛成です|賛成します|了承します|合意します/.test(body)
+}
+
+function isIssuePoint(text: string): boolean {
+  const body = spokenKindBody(text)
+  if (/反対意見/.test(body) && /尽きました/.test(body)) return false
+  return /懸念|反対意見|反対です|保留|決めません|受けません|赤字|厳しい|分かれました/.test(body)
+}
+
+function isClearAction(text: string): boolean {
+  const body = spokenKindBody(text)
+  if (/担当は[^。]{1,16}です/.test(body) && !/置きます|終えます|揃えます|してください|お願いします|案を出します/.test(body)) {
+    return false
+  }
+  return /お願いします|してください|終えます|置きます|揃えます|共有フォルダへ|明記|案を出します|資料を出します/.test(body)
+}
+
 function classify(text: string): Kind {
-  const body = text.replace(/^[^：:\n]{1,16}[：:]/, '')
-  if (/決定は|決定事項|に決定|を決定|で決定|承認|了承|合意|可決|賛成|進める|見直す|で売り|優先します/.test(body)) return 'decision'
-  if (/宿題|担当|お願い|私が|共有|作成|修正|準備|送付|終えます|置きます|明記/.test(body)) return 'action'
-  if (/課題|懸念|問題|リスク|反対|保留|難しい|未定|分かれ|厳しい|赤字|受けません|決めません|重大|重要|渋滞/.test(body)) return 'issue'
-  if (/次回|来週|来月|日程|締め切り|期限|までに|出荷|入庫/.test(body)) return 'schedule'
+  const body = spokenKindBody(text)
+  if (isAgreedPoint(text)) return 'decision'
+  if (isClearAction(text)) return 'action'
+  if (isIssuePoint(text)) return 'issue'
+  if (/次回は|来週|来月|期限|までに|出荷できます|入庫します/.test(body)) return 'schedule'
   return 'fact'
+}
+
+function unitSentences(text: string): string[] {
+  const speaker = text.match(/^([^：:\n]{1,16})[：:]/)?.[1]
+  return spokenBody(text)
+    .split(/(?<=[。！？!?])/)
+    .map((part) => part.trim())
+    .filter((part) => charCount(part) >= 4)
+    .map((part) => (speaker ? `${speaker}：${part}` : part))
+}
+
+function unitHasClearAction(text: string): boolean {
+  return unitSentences(text).some((sentence) => isClearAction(sentence))
 }
 
 function scoreUnits(texts: string[], style: StyleId): Unit[] {
@@ -417,10 +459,12 @@ function rankUnits(units: Unit[], style: StyleId): Unit[] {
   const spec = getShapeSpec(style)
   if (spec?.order === 'speech') return [...units].sort((a, b) => a.index - b.index)
   if (spec?.order === 'todo' || style === 'todo') {
-    return [...units].filter((unit) => unit.kind === 'action' || unit.kind === 'schedule').sort((a, b) => a.index - b.index)
+    return [...units]
+      .filter((unit) => unitHasClearAction(unit.text))
+      .sort((a, b) => a.index - b.index)
   }
   if (spec?.order === 'lead' || style === 'lead') {
-    const decisions = [...units].filter((unit) => unit.kind === 'decision').sort((a, b) => a.index - b.index)
+    const decisions = [...units].filter((unit) => isClearDecision(unit.text)).sort((a, b) => a.index - b.index)
     const picked = decisions[decisions.length - 1]
     const rest = units.filter((unit) => unit.index !== picked?.index).sort((a, b) => a.index - b.index)
     return picked ? [picked, ...rest] : rest
@@ -451,6 +495,7 @@ function fitUnits(
     const cap = listUnitCap(style)
     if (cap < 60 && chosen.length >= cap) break
     if (style === 'point' && chosen.length >= 6) break
+    if (style === 'flash' && chosen.length < 3) continue
     if (renderedCount(style, chosen, title, source) >= target) break
   }
 
@@ -575,8 +620,11 @@ function guardLine(line: string, source: string): string {
   if (text === '聞き取り不能' || text === '要確認' || text === 'なし' || text.startsWith('決定事項：')) return text
   if (text === '発言に該当するToDoはありません。') return text
   if (/（期限：.+）$/.test(text)) {
-    const core = text.replace(/（期限：[^）]+）$/, '').trim()
-    if (fragmentInSource(core, source) || /担当未定/.test(text)) return text
+    const core = text
+      .replace(/（期限：[^）]+）$/, '')
+      .replace(/^(担当未定|[^\s]{1,16})\s+/, '')
+      .trim()
+    if (fragmentInSource(core, source) || /担当未定|期限未設定/.test(text)) return text
   }
   const body = spokenBody(text).replace(/\s+/g, ' ').trim()
   if (charCount(body) < 4 || /^(えーと|あの|はい|うん|そうですね)[。、！？!?]*$/.test(body)) return '聞き取り不能'
@@ -600,38 +648,49 @@ function guardBlocks(body: { headline: string; blocks: SummaryBlock[] }, source:
 
 function extractDeadline(text: string, source: string): string {
   const match = text.match(
-    /(\d{1,2}月\d{1,2}日まで|\d{1,2}月\d{1,2}日|来週[^\s、。]{0,8}|次回[^\s、。]{0,12}|今日中|本日中)/,
+    /(\d{1,2}月\d{1,2}日まで(?:に)?|来週[月火水木金土日]曜日?まで(?:に)?|来週まで(?:に)?|次回まで(?:に)?|今日中|本日中)/,
   )
   if (!match) return ''
   return fragmentInSource(match[0], source) ? match[0] : ''
 }
 
-function primaryClause(text: string, source: string): string {
-  const body = spokenBody(text).trim()
-  const sentences = body
-    .split(/(?<=[。！？!?])/)
-    .map((part) => part.trim())
-    .filter((part) => charCount(part) >= 4)
-  if (sentences.length <= 1) return body
-  for (const sentence of sentences) {
-    const core = sentence.replace(/[。！？!?…]+$/g, '')
-    if (core && fragmentInSource(core, source)) return sentence
-  }
-  return sentences[0] ?? body
+function nameInSource(name: string, source: string): boolean {
+  return name.length > 0 && source.includes(name)
 }
 
-function formatTodoLine(unit: Unit, source: string): string {
-  const body = spokenBody(unit.text).trim()
-  const named = body.match(/^([^：:\n]{1,16})[：:]/)
-  const who = named?.[1]?.trim() ?? ''
-  const taskBody = named ? body.slice(named[0].length).trim() : body
-  const clause = primaryClause(taskBody, source)
-  const task = faithfulLine(clause, source)
+function spokenOwner(unitText: string, sentence: string, source: string): string {
+  const assigned = `${sentence} ${spokenBody(unitText)}`.match(/担当は([^。、\s]{1,16}?)(?:です|が|$)/)
+  if (assigned?.[1] && nameInSource(assigned[1], source)) return assigned[1]
+  const body = spokenBody(sentence)
+  const named = body.match(/^([\p{Script=Han}]{1,4})が/u) ?? body.match(/は([\p{Script=Han}]{1,4})が/u)
+  if (named?.[1] && nameInSource(named[1], source)) return named[1]
+  const speaker = unitText.match(/^([^：:\n]{1,16})[：:]/)?.[1]?.trim() ?? ''
+  if (speaker && nameInSource(speaker, source)) return speaker
+  return '担当未定'
+}
+
+function formatTodoLine(unitText: string, sentence: string, source: string): string {
+  const task = faithfulLine(sentence, source)
   if (!task) return '要確認'
-  const deadline = extractDeadline(body, source)
-  const whoLabel = who && fragmentInSource(who, source) ? who : '担当未定'
+  const deadline = extractDeadline(spokenBody(sentence), source)
+  const whoLabel = spokenOwner(unitText, sentence, source)
   const deadlineLabel = deadline || '期限未設定'
   return `${whoLabel} ${task.replace(/[。！？!?]+$/g, '')}（期限：${deadlineLabel}）`
+}
+
+function todoLines(units: Unit[], source: string): string[] {
+  const lines: string[] = []
+  const seen = new Set<string>()
+  for (const unit of [...units].sort((a, b) => a.index - b.index)) {
+    for (const sentence of unitSentences(unit.text)) {
+      if (!isClearAction(sentence)) continue
+      const line = formatTodoLine(unit.text, sentence, source)
+      if (!line || seen.has(line)) continue
+      seen.add(line)
+      lines.push(line)
+    }
+  }
+  return lines
 }
 
 function stampSpeakers(result: SummaryResult, transcript: string, attendees: string): SummaryResult {
@@ -691,7 +750,10 @@ function headlineOf(units: Unit[]): string {
 }
 
 function renderTitled(units: Unit[], source: string): { headline: string; blocks: SummaryBlock[] } {
-  const lines = units.map((unit) => faithfulLine(unit.text, source)).filter((line) => line.length > 0)
+  const lines = [...units]
+    .sort((a, b) => a.index - b.index)
+    .map((unit) => faithfulLine(unit.text, source))
+    .filter((line) => line.length > 0)
   const headline = pickHeadlineFromSource(units, source)
   return {
     headline,
@@ -772,9 +834,10 @@ function renderFlash(units: Unit[], source: string): { headline: string; blocks:
 }
 
 function renderLead(units: Unit[], source: string): { headline: string; blocks: SummaryBlock[] } {
-  const decisions = units.filter((unit) => unit.kind === 'decision').sort((a, b) => a.index - b.index)
+  const decisions = units.filter((unit) => isClearDecision(unit.text)).sort((a, b) => a.index - b.index)
   const picked = decisions[decisions.length - 1]
-  const conclusion = picked ? guardLine(faithfulLine(picked.text, source), source) : '決定事項：なし'
+  const spoken = picked ? faithfulLine(picked.text, source) : ''
+  const conclusion = spoken ? guardLine(spoken, source) : '決定事項：なし'
   const rest = units.filter((unit) => unit.index !== picked?.index).sort((a, b) => a.index - b.index)
   const background = clausesOf(rest, source, 'lead')
   const blocks: SummaryBlock[] = [{ heading: '決定事項', lines: [conclusion] }]
@@ -796,16 +859,14 @@ function renderContrast(units: Unit[], source: string): { headline: string; bloc
     { heading: 'まとまったこと', empty: 'なし' },
     { heading: '残っていること', empty: 'なし' },
   ]
-  const agreed = clausesOf(
-    units.filter((unit) => unit.kind === 'decision'),
-    source,
-    'contrast',
-  )
-  const issues = clausesOf(
-    units.filter((unit) => unit.kind === 'issue'),
-    source,
-    'contrast',
-  )
+  const agreed: string[] = []
+  const issues: string[] = []
+  for (const unit of [...units].sort((a, b) => a.index - b.index)) {
+    for (const line of sentenceLines(unit, source)) {
+      if (isAgreedPoint(line)) agreed.push(line)
+      else if (isIssuePoint(line)) issues.push(line)
+    }
+  }
   const blocks: SummaryBlock[] = [
     {
       heading: slots[0]?.heading ?? 'まとまったこと',
@@ -822,8 +883,7 @@ function renderContrast(units: Unit[], source: string): { headline: string; bloc
 }
 
 function renderTodo(units: Unit[], source: string): { headline: string; blocks: SummaryBlock[] } {
-  const tasks = units.filter((unit) => unit.kind === 'action' || unit.kind === 'schedule').sort((a, b) => a.index - b.index)
-  const lines = tasks.map((unit) => formatTodoLine(unit, source)).filter((line) => line.length > 0)
+  const lines = todoLines(units, source)
   const blocks: SummaryBlock[] =
     lines.length > 0
       ? [{ heading: 'やること', lines, list: true }]
@@ -842,7 +902,7 @@ function renderFive(units: Unit[], source: string): { headline: string; blocks: 
       const text = bit.trim()
       if (charCount(text) < 6 || seen.has(text)) continue
       seen.add(text)
-      pieces.push({ text, kind: unit.kind })
+      pieces.push({ text, kind: classify(text) })
     }
   }
   for (const piece of pieces) {
@@ -863,20 +923,25 @@ function renderFive(units: Unit[], source: string): { headline: string; blocks: 
 }
 
 function renderReport(units: Unit[], source: string): { headline: string; blocks: SummaryBlock[] } {
-  const decisions = [...units].filter((unit) => unit.kind === 'decision').sort((a, b) => a.index - b.index)
+  const slots = getShapeSpec('report')?.slots ?? [
+    { heading: '要旨', empty: 'なし' },
+    { heading: '本文', empty: 'なし' },
+    { heading: 'やること', empty: 'なし' },
+  ]
+  const decisions = [...units].filter((unit) => isClearDecision(unit.text)).sort((a, b) => a.index - b.index)
   const best = decisions[decisions.length - 1]
-  const later = units.filter((unit) => unit.kind === 'schedule' || unit.kind === 'action')
-  const laterIds = new Set(later.map((unit) => unit.index))
-  const body = [...units]
-    .filter((unit) => unit.index !== best?.index && !laterIds.has(unit.index))
-    .sort((a, b) => a.index - b.index)
-  const blocks: SummaryBlock[] = []
   const gist = best ? faithfulLine(best.text, source) : ''
-  if (gist) blocks.push({ heading: '要旨', lines: [gist] })
-  const middle = clausesOf(body, source, 'report')
-  if (middle.length > 0) blocks.push({ heading: '本文', lines: middle, list: true })
-  const next = later.map((unit) => formatTodoLine(unit, source)).filter((line) => line.length > 0)
-  if (next.length > 0) blocks.push({ heading: 'やること', lines: next, list: true })
+  const middle = clausesOf(
+    units.filter((unit) => unit.index !== best?.index),
+    source,
+    'report',
+  ).filter((line) => !isClearAction(line))
+  const next = todoLines(units, source)
+  const blocks: SummaryBlock[] = [
+    { heading: slots[0]?.heading ?? '要旨', lines: [gist || (slots[0]?.empty ?? 'なし')] },
+    { heading: slots[1]?.heading ?? '本文', lines: middle.length > 0 ? middle : [slots[1]?.empty ?? 'なし'], list: true },
+    { heading: slots[2]?.heading ?? 'やること', lines: next.length > 0 ? next : [slots[2]?.empty ?? 'なし'], list: true },
+  ]
   return { headline: pickHeadlineFromSource(units, source), blocks }
 }
 

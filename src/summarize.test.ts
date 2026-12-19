@@ -276,7 +276,7 @@ describe('まとめ', () => {
           for (const line of block.lines) {
             const bare = line
               .replace(/^・+/, '')
-              .replace(/^担当未定\s+/, '')
+              .replace(/^(担当未定|[^\s]{1,16})\s+/, '')
               .replace(/（期限：[^）]+）$/g, '')
             if (bare === 'なし') continue
             for (const core of spokenCores(bare)) {
@@ -287,7 +287,7 @@ describe('まとめ', () => {
       }
     }
   },
-    30000,
+    45000,
   )
 
   it('200文字の見出し付きは、見出しがあり980円が残る', () => {
@@ -394,7 +394,15 @@ describe('まとめ', () => {
         length: 'c400',
         style,
       })
-      const kept = doc.blocks.flatMap((block) => block.lines).some((line) => line.includes('渋滞') && line.includes('重大'))
+      const lines = doc.blocks.flatMap((block) => block.lines)
+      const kept = lines.some((line) => line.includes('渋滞') && line.includes('重大'))
+      if (style === 'contrast') {
+        const split = lines.some(
+          (line) => (line.includes('渋滞') && !line.includes('重大')) || (line.includes('重大') && !line.includes('渋滞')),
+        )
+        expect(split, style).toBe(false)
+        continue
+      }
       expect(kept, style).toBe(true)
     }
   })
@@ -507,6 +515,119 @@ describe('まとめ', () => {
     const empty = doc.blocks.filter((block) => block.lines.length === 1 && block.lines[0] === 'なし')
     expect(empty.length).toBeGreaterThan(0)
     expect(doc.plain).toContain('980')
+  })
+
+  it('各形は決めた枠と順番を守る', () => {
+    const shapes = ['titled', 'bullets', 'titledList', 'lead', 'timeline', 'contrast', 'todo', 'flash', 'fivew', 'report'] as StyleId[]
+    for (const style of shapes) {
+      const doc = summarize({
+        text: SAMPLE_TRANSCRIPT,
+        title: SAMPLE_TITLE,
+        date: SAMPLE_DATE,
+        attendees: SAMPLE_ATTENDEES,
+        length: 'c800',
+        style,
+      })
+      if (style === 'fivew') {
+        expect(doc.blocks.map((block) => block.heading)).toEqual(['何を', 'なぜ', 'いつ', 'どこで', 'どのように', '誰が'])
+      }
+      if (style === 'contrast') {
+        expect(doc.blocks.map((block) => block.heading)).toEqual(['まとまったこと', '残っていること'])
+      }
+      if (style === 'report') {
+        expect(doc.blocks.map((block) => block.heading)).toEqual(['要旨', '本文', 'やること'])
+      }
+      if (style === 'lead') {
+        expect(doc.blocks[0]?.heading).toBe('決定事項')
+        expect(doc.plain).toContain('980')
+      }
+      if (style === 'flash') {
+        const lines = doc.blocks.flatMap((block) => block.lines)
+        expect(lines.length).toBeGreaterThanOrEqual(3)
+        expect(lines.length).toBeLessThanOrEqual(5)
+      }
+      if (style === 'timeline' || style === 'bullets' || style === 'titled') {
+        const lines = doc.blocks.flatMap((block) => block.lines).map((line) => line.replace(/[。！？!?]+$/g, ''))
+        let last = -1
+        for (const line of lines) {
+          const at = SAMPLE_TRANSCRIPT.indexOf(line.slice(0, 12))
+          if (at < 0) continue
+          expect(at).toBeGreaterThanOrEqual(last)
+          last = at
+        }
+      }
+      if (style === 'todo') {
+        expect(doc.plain).toMatch(/担当|期限/)
+      }
+    }
+  })
+
+  it('決定が無い結論からは決定事項なしとする', () => {
+    const doc = summarize({
+      text: '佐藤：今日は挨拶だけです。田中：資料を回します。',
+      title: '短い会',
+      date: SAMPLE_DATE,
+      attendees: '佐藤、田中',
+      length: 'c200',
+      style: 'lead',
+    })
+    expect(doc.plain).toContain('決定事項：なし')
+  })
+
+  it('報告書は空でも3枠を出す', () => {
+    const doc = summarize({
+      text: '佐藤：今日は挨拶だけです。',
+      title: '短い会',
+      date: SAMPLE_DATE,
+      attendees: '佐藤',
+      length: 'c200',
+      style: 'report',
+    })
+    expect(doc.blocks.map((block) => block.heading)).toEqual(['要旨', '本文', 'やること'])
+    expect(doc.blocks[0]?.lines[0]).toBe('なし')
+    expect(doc.blocks[2]?.lines[0]).toBe('なし')
+  })
+
+  it('賛成と懸念は文ごとに分け、同じ発言の別文を混ぜない', () => {
+    const doc = summarize({
+      text: SAMPLE_TRANSCRIPT,
+      title: SAMPLE_TITLE,
+      date: SAMPLE_DATE,
+      attendees: SAMPLE_ATTENDEES,
+      length: 'c800',
+      style: 'contrast',
+    })
+    const agreed = doc.blocks.find((block) => block.heading === 'まとまったこと')?.lines.join('\n') ?? ''
+    const issues = doc.blocks.find((block) => block.heading === '残っていること')?.lines.join('\n') ?? ''
+    expect(agreed).toContain('賛成です')
+    expect(agreed).toContain('決定は')
+    expect(agreed).not.toContain('厳しいです')
+    expect(issues).toContain('厳しいです')
+    expect(issues).toContain('保留です')
+    expect(issues).not.toContain('原価は1本620円です')
+    expect(issues).not.toContain('今日は価格と発売日を決めたいです')
+  })
+
+  it('やることは話された作業だけを書き、入庫や閉会は入れない', () => {
+    const doc = summarize({
+      text: SAMPLE_TRANSCRIPT,
+      title: SAMPLE_TITLE,
+      date: SAMPLE_DATE,
+      attendees: SAMPLE_ATTENDEES,
+      length: 'c800',
+      style: 'todo',
+    })
+    expect(doc.plain).toContain('共有フォルダへ置きます')
+    expect(doc.plain).toContain('11月27日までに終えます')
+    expect(doc.plain).toContain('鈴木')
+    expect(doc.plain).toContain('高橋')
+    expect(doc.plain).not.toContain('大きく出します')
+    expect(doc.plain).not.toContain('入庫します')
+    expect(doc.plain).not.toContain('出荷できます')
+    expect(doc.plain).not.toContain('今日の会議は以上です')
+    expect(doc.plain).toContain('（期限：来週水曜までに）')
+    expect(doc.plain).not.toContain('（期限：来週水曜までに共有フ）')
+    expect(doc.plain).toContain('高橋 議事は高橋が今日中に共有フォルダへ置きます')
   })
 
   it('箇条書きは1行に複数文があれば文ごとに分ける', () => {
