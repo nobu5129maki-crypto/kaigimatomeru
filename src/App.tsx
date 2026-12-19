@@ -22,6 +22,7 @@ import {
   documentText,
   orderStyles,
   pickOneShape,
+  SUMMARIZE_CORE_RULES,
   summarize,
   type LengthId,
   type StyleId,
@@ -953,6 +954,7 @@ export function App() {
               </button>
             </div>
           </fieldset>
+          <p className="fine">{SUMMARIZE_CORE_RULES}</p>
           <p className="fine">長さと形だけが原稿に効きます。形は1つだけ選べます。話者の分け方は文字起こしにだけ使います。</p>
           {STYLE_GROUPS.filter((group) => group.id === 'shape').map((group) => (
               <fieldset key={group.id}>
