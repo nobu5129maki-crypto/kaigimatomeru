@@ -1,3 +1,4 @@
+import { hearEar, isEarHubReady, onEarHubProgress, shutdownEar, warmEar } from './earHub'
 import { chooseWords } from './wordChoice'
 
 const TARGET_RATE = 16000
@@ -128,15 +129,9 @@ type EarHooks = {
 
 type EarJob = { id: number; pcm: Float32Array; final: boolean; capturedAt: number; audioMs: number }
 
-type EarMessage =
-  | { type: 'progress'; progress: number }
-  | { type: 'ready' }
-  | { type: 'text'; id: number; text: string; final: boolean }
-  | { type: 'error' }
-
 export class LiveEar {
   private hooks: EarHooks
-  private worker: Worker | null = null
+  private offProgress: (() => void) | null = null
   private ctx: AudioContext | null = null
   private source: MediaStreamAudioSourceNode | null = null
   private processor: ScriptProcessorNode | null = null
@@ -235,8 +230,9 @@ export class LiveEar {
 
   shutdown(): void {
     this.release()
-    this.worker?.terminate()
-    this.worker = null
+    this.offProgress?.()
+    this.offProgress = null
+    shutdownEar()
     this.ready = false
     this.warming = false
     this.busy = false
@@ -245,61 +241,34 @@ export class LiveEar {
 
   private ensureWorker(): void {
     if (this.failed) return
-    if (!this.worker) {
-      try {
-        this.worker = new Worker(new URL('./ear.worker.ts', import.meta.url), { type: 'module' })
-      } catch {
-        this.fail()
-        return
-      }
-      this.worker.onmessage = (event: MessageEvent<EarMessage>) => this.onWorker(event.data)
-      this.worker.onerror = () => {
-        if (!this.ready) this.fail()
-      }
+    if (!this.offProgress) {
+      this.offProgress = onEarHubProgress((update) => {
+        if (this.ready) return
+        const percent = Math.round(update.progress)
+        if (percent === this.lastPercent) return
+        this.lastPercent = percent
+        this.hooks.onStatus(`文字起こしの準備をしています（${percent}%）。`)
+      })
     }
-    if (!this.ready && !this.warming) {
+    if (isEarHubReady()) {
+      if (!this.ready) {
+        this.ready = true
+        this.warming = false
+        this.hooks.onStatus('話した言葉を、文字起こし欄へ順に出します。')
+        this.pump()
+      }
+      return
+    }
+    if (!this.warming) {
       this.warming = true
-      this.worker.postMessage({ type: 'warm' })
-    }
-  }
-
-  private onWorker(data: EarMessage): void {
-    if (!data || typeof data !== 'object') return
-    if (data.type === 'progress') {
-      if (this.ready) return
-      const percent = Math.round(data.progress)
-      if (percent === this.lastPercent) return
-      this.lastPercent = percent
-      this.hooks.onStatus(`文字起こしの準備をしています（${percent}%）。`)
-      return
-    }
-    if (data.type === 'ready') {
-      this.ready = true
-      this.warming = false
-      this.hooks.onStatus('話した言葉を、文字起こし欄へ順に出します。')
-      this.pump()
-      return
-    }
-    if (data.type === 'error') {
-      this.busy = false
-      this.activeJob = null
-      this.warming = false
-      if (!this.ready) this.fail()
-      else this.pump()
-      return
-    }
-    if (data.type === 'text') {
-      this.busy = false
-      const job = this.activeJob
-      this.activeJob = null
-      const text = cleanHeard(data.text)
-      if (data.final) {
-        this.lastFinalId = data.id
-        if (text && job) this.hooks.onFinal(text, job.capturedAt, job.audioMs)
-      } else if (data.id > this.lastFinalId && text) {
-        this.hooks.onPartial(text)
-      }
-      this.pump()
+      warmEar()
+        .then(() => {
+          this.ready = true
+          this.warming = false
+          this.hooks.onStatus('話した言葉を、文字起こし欄へ順に出します。')
+          this.pump()
+        })
+        .catch(() => this.fail())
     }
   }
 
@@ -393,13 +362,31 @@ export class LiveEar {
   }
 
   private pump(): void {
-    if (!this.ready || this.busy || !this.worker) return
+    if (!this.ready || this.busy) return
     const job = this.queue.shift()
     if (!job) return
     this.busy = true
     this.activeJob = job
-    const copy = new Float32Array(job.pcm)
-    this.worker.postMessage({ type: 'hear', id: job.id, pcm: copy, final: job.final, beams: 2 }, [copy.buffer])
+    void hearEar(job.pcm, { final: job.final, beams: 2 })
+      .then(({ id, text: raw }) => {
+        this.busy = false
+        const active = this.activeJob
+        this.activeJob = null
+        const text = cleanHeard(raw)
+        if (active?.final) {
+          this.lastFinalId = id
+          if (text && active) this.hooks.onFinal(text, active.capturedAt, active.audioMs)
+        } else if (id > this.lastFinalId && text) {
+          this.hooks.onPartial(text)
+        }
+        this.pump()
+      })
+      .catch(() => {
+        this.busy = false
+        this.activeJob = null
+        if (!this.ready) this.fail()
+        else this.pump()
+      })
   }
 
   private disconnectNodes(): void {

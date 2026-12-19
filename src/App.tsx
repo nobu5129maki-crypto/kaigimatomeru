@@ -536,9 +536,11 @@ export function App() {
     if (phase !== 'idle' || hearing) return
     keepNames()
     const speakerMode = speakers ? 'on' : 'off'
-    let text = transcript.trim()
+    const fallbackTranscript = transcript.trim()
+    let text = fallbackTranscript
     let trimmed = false
     let speakerNote = ''
+    let hearFallbackNote = ''
     if (audioBlobRef.current) {
       setHearing(true)
       setDoc(null)
@@ -570,6 +572,10 @@ export function App() {
         speakerNote = [heard.note, unreliable ? unreliableTranscriptNote(unreliable) : '']
           .filter(Boolean)
           .join(' ')
+        if (!text && fallbackTranscript) {
+          text = fallbackTranscript
+          hearFallbackNote = '録音からの聞き直しはできませんでした。録音中に出ていた文字起こしでまとめます。'
+        }
         if (!text) {
           setNotice('声が聞き取れませんでした。もう一度録音するか、別のファイルを開いてください。')
           return
@@ -580,13 +586,18 @@ export function App() {
       } catch (error) {
         fileEarRef.current?.close()
         fileEarRef.current = null
-        const timedOut = error instanceof Error && error.message === 'timeout'
-        setNotice(
-          timedOut
-            ? 'まとめが時間内に終わりませんでした。短い録音でもう一度試してください。会議の音声自体は送りません。'
-            : '原稿を書けませんでした。通信できる状態でもう一度まとめるを押してください。会議の音声自体は送りません。',
-        )
-        return
+        if (fallbackTranscript) {
+          text = fallbackTranscript
+          hearFallbackNote = '録音からの聞き直しはできませんでした。録音中に出ていた文字起こしでまとめます。'
+        } else {
+          const timedOut = error instanceof Error && error.message === 'timeout'
+          setNotice(
+            timedOut
+              ? 'まとめが時間内に終わりませんでした。短い録音でもう一度試してください。会議の音声自体は送りません。'
+              : '原稿を書けませんでした。通信できる状態でもう一度まとめるを押してください。会議の音声自体は送りません。',
+          )
+          return
+        }
       } finally {
         setHearing(false)
         setBar(0)
@@ -595,20 +606,26 @@ export function App() {
     }
     if (!text) return
     const picked = summarySelection()
-    const next = summarize({
-      text,
-      title,
-      date,
-      attendees,
-      length: picked.length,
-      style: picked.styles[0] ?? 'memo',
-      styles: picked.styles,
-      speakers,
-    })
+    let next: SummaryResult
+    try {
+      next = summarize({
+        text,
+        title,
+        date,
+        attendees,
+        length: picked.length,
+        style: picked.styles[0] ?? 'memo',
+        styles: picked.styles,
+        speakers,
+      })
+    } catch {
+      setNotice('原稿を作れませんでした。文字起こしの内容を短くするか、まとめ方を変えてもう一度試してください。')
+      return
+    }
     const itemId = `${Date.now()}`
     openDraft(next, draftKey(next), next.charCount > 0 ? itemId : '')
     setSigned(signatureOf({ transcript: text, title, date, attendees, length: picked.length, styles: picked.styles }))
-    const bits = [trimmed ? '先頭の3時間までを書き起こしました。' : '', speakerNote, next.note].filter(Boolean)
+    const bits = [hearFallbackNote, trimmed ? '先頭の3時間までを書き起こしました。' : '', speakerNote, next.note].filter(Boolean)
     setNotice(bits.join(''))
     showResult()
     if (next.charCount > 0) {

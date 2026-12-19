@@ -1,4 +1,5 @@
 import { cleanHeard, downsample, pcmEnergy } from './ear'
+import { hearEar, onEarHubProgress, warmEar } from './earHub'
 import { preparePcmForWhisper } from './hearAudio'
 import { finishHearing, MAX_MEETING_SECONDS, planHearing, pushHearing } from './meeting'
 import { chooseWords } from './wordChoice'
@@ -65,25 +66,19 @@ export function meterSpan(kind: 'download' | 'boot' | 'chunk', value: number, to
   }
 }
 
-type HearResult = { type: 'text'; id: number; text: string; final: boolean }
-type EarEvent =
-  | { type: 'progress'; progress: number; stage?: string }
-  | { type: 'ready' }
-  | HearResult
-  | { type: 'error' }
-
 export class FileEar {
-  private worker: Worker | null = null
-  private pending = new Map<number, { resolve: (text: string) => void; reject: (error: Error) => void }>()
-  private seq = 0
-  private ready = false
   private booting = false
   private writing = false
+  private ready = false
+  private generation = 0
+  private offProgress: (() => void) | null = null
 
   constructor(private onStatus: (update: EarProgress) => void) {}
 
   async transcribe(pcm: Float32Array, options?: { speakers?: boolean }): Promise<{ text: string; note: string }> {
     this.ensure()
+    await warmEar({ accurate: true })
+    this.ready = true
     const plan = planHearing(pcm, TARGET_RATE, Boolean(options?.speakers))
     const floor = 0.005
     const pieces = plan.pieces.filter((piece) => pcmEnergy(pcm.subarray(piece.start, piece.end)) >= floor)
@@ -99,7 +94,9 @@ export class FileEar {
           : `無音の位置で区切って原稿を書いています（${index + 1}/${pieces.length}）。音声はこの端末の外へ送りません。`,
         ...span,
       })
-      const heard = cleanHeard(await this.hear(preparePcmForWhisper(pcm.subarray(piece.start, piece.end)), 2))
+      const slice = preparePcmForWhisper(pcm.subarray(piece.start, piece.end))
+      if (slice.length < TARGET_RATE * 0.35) continue
+      const heard = cleanHeard(await this.hear(slice, 2))
       if (!heard) continue
       draft = pushHearing(draft, heard, piece)
     }
@@ -107,72 +104,31 @@ export class FileEar {
   }
 
   private ensure(): void {
-    if (this.worker) return
-    this.worker = new Worker(new URL('./ear.worker.ts', import.meta.url), { type: 'module' })
-    this.worker.onmessage = (event: MessageEvent<EarEvent>) => this.onWorker(event.data)
-    this.worker.onerror = () => this.fail(new Error('worker'))
-    this.worker.postMessage({ type: 'warm', accurate: true })
-  }
-
-  private onWorker(data: EarEvent): void {
-    if (!data || typeof data !== 'object') return
-    if (data.type === 'progress') {
+    if (this.offProgress) return
+    this.offProgress = onEarHubProgress((update) => {
       if (this.ready || this.writing) return
-      if (data.stage === 'boot' || data.progress >= 100) this.booting = true
+      if (update.stage === 'boot' || update.progress >= 100) this.booting = true
       if (this.booting) {
         this.onStatus({ note: 'モデルを起動しています。起動すると原稿を書きます。', ...meterSpan('boot', 1) })
         return
       }
-      this.onStatus({ note: 'まとめの準備をしています。', ...meterSpan('download', data.progress / 100) })
-      return
-    }
-    if (data.type === 'ready') {
-      this.ready = true
-      return
-    }
-    if (data.type === 'error') {
-      this.fail(new Error('hear'))
-      return
-    }
-    const waiter = this.pending.get(data.id)
-    if (!waiter) return
-    this.pending.delete(data.id)
-    waiter.resolve(data.text)
-  }
-
-  private hear(pcm: Float32Array, beams = 1): Promise<string> {
-    const id = (this.seq += 1)
-    const copy = new Float32Array(pcm)
-    return new Promise((resolve, reject) => {
-      const timer = window.setTimeout(() => {
-        this.pending.delete(id)
-        reject(new Error('timeout'))
-      }, 240000)
-      this.pending.set(id, {
-        resolve: (text) => {
-          window.clearTimeout(timer)
-          resolve(text)
-        },
-        reject: (error) => {
-          window.clearTimeout(timer)
-          reject(error)
-        },
-      })
-      this.worker?.postMessage({ type: 'hear', id, pcm: copy, final: true, beams })
+      this.onStatus({ note: 'まとめの準備をしています。', ...meterSpan('download', update.progress / 100) })
     })
   }
 
-  close(): void {
-    this.worker?.terminate()
-    this.worker = null
-    this.ready = false
-    this.booting = false
-    this.writing = false
-    this.fail(new Error('closed'))
+  private async hear(pcm: Float32Array, beams = 1): Promise<string> {
+    const gen = this.generation
+    const answer = await hearEar(pcm, { beams, final: true })
+    if (gen !== this.generation) throw new Error('closed')
+    return answer.text
   }
 
-  private fail(error: Error): void {
-    for (const waiter of this.pending.values()) waiter.reject(error)
-    this.pending.clear()
+  close(): void {
+    this.generation += 1
+    this.writing = false
+    this.ready = false
+    this.booting = false
+    this.offProgress?.()
+    this.offProgress = null
   }
 }

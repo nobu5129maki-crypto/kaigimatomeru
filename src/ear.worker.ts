@@ -62,6 +62,58 @@ function warm(): Promise<void> {
   return warming
 }
 
+const hearQueue: Hear[] = []
+let hearBusy = false
+
+async function runHear(data: Hear): Promise<void> {
+  const beams = wantAccurate || data.beams === 2 ? 2 : 1
+  const options = {
+    language: 'japanese',
+    task: 'transcribe' as const,
+    do_sample: false as const,
+    num_beams: beams,
+  }
+  const { primary: ready, centered } = preparedVariants(data.pcm)
+  if (ready.length < 16) {
+    scope.postMessage({ type: 'text', id: data.id, text: '', final: data.final })
+    return
+  }
+  const first = await transcriber?.(ready, options)
+  let text = typeof first === 'string' ? first : (first?.text ?? '')
+  try {
+    if (shouldCenterRefine(ready.length)) {
+      const again = await transcriber?.(centered, options)
+      const retry = typeof again === 'string' ? again : (again?.text ?? '')
+      text = chooseTranscript(ready.length, text, retry)
+    } else if (needsSecondListen(ready, text)) {
+      const again = await transcriber?.(centerSpeech(ready), options)
+      const retry = typeof again === 'string' ? again : (again?.text ?? '')
+      text = preferHeard(text, retry)
+    }
+  } catch {
+    /* 2パス目が失敗しても1パス目があれば返す */
+  }
+  scope.postMessage({ type: 'text', id: data.id, text, final: data.final })
+}
+
+async function pumpHear(): Promise<void> {
+  if (hearBusy) return
+  hearBusy = true
+  while (hearQueue.length > 0) {
+    const job = hearQueue.shift()
+    if (!job) continue
+    try {
+      await warm()
+      await runHear(job)
+    } catch {
+      scope.postMessage({ type: 'error' })
+      hearQueue.length = 0
+      break
+    }
+  }
+  hearBusy = false
+}
+
 scope.onmessage = (event) => {
   const data = event.data
   if (!data || data.type === 'warm') {
@@ -70,28 +122,6 @@ scope.onmessage = (event) => {
     return
   }
   if (data.type !== 'hear') return
-  warm()
-    .then(async () => {
-      const beams = wantAccurate || data.beams === 2 ? 2 : 1
-      const options = {
-        language: 'japanese',
-        task: 'transcribe' as const,
-        do_sample: false as const,
-        num_beams: beams,
-      }
-      const { primary: ready, centered } = preparedVariants(data.pcm)
-      const first = await transcriber?.(ready, options)
-      let text = typeof first === 'string' ? first : (first?.text ?? '')
-      if (shouldCenterRefine(ready.length)) {
-        const again = await transcriber?.(centered, options)
-        const retry = typeof again === 'string' ? again : (again?.text ?? '')
-        text = chooseTranscript(ready.length, text, retry)
-      } else if (needsSecondListen(ready, text)) {
-        const again = await transcriber?.(centerSpeech(ready), options)
-        const retry = typeof again === 'string' ? again : (again?.text ?? '')
-        text = preferHeard(text, retry)
-      }
-      scope.postMessage({ type: 'text', id: data.id, text, final: data.final })
-    })
-    .catch(() => scope.postMessage({ type: 'error' }))
+  hearQueue.push(data)
+  void pumpHear()
 }
