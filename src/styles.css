@@ -216,6 +216,25 @@ button {
   transform-origin: left center;
   background: linear-gradient(90deg, #9d2c1c, #c4553a);
 }
+.rec-prep {
+  display: grid;
+  gap: 8px;
+}
+.mic-pick {
+  display: grid;
+  gap: 4px;
+  font-size: 0.92rem;
+}
+.mic-pick select {
+  width: 100%;
+  max-width: 28rem;
+}
+.level-hint {
+  margin: 6px 0 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--seal);
+}
 .studio {
   margin-top: 12px;
   display: grid;

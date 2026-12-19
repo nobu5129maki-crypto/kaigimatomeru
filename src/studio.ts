@@ -84,6 +84,7 @@ export function skipTo(peaks: number[], atMs: number, floor = 0.045): number | n
 
 export class FieldRecorder {
   quality: RecQuality = 'wav'
+  deviceId = ''
   private mode: RecQuality = 'wav'
   private listener: Listener
   private generation = 0
@@ -144,7 +145,7 @@ export class FieldRecorder {
     this.listener.onPhase('live', 0)
     let stream: MediaStream
     try {
-      stream = await openMeetingMic()
+      stream = await openMeetingMic(this.deviceId || undefined)
     } catch {
       if (this.generation !== generation) return ''
       this.failStart()
@@ -156,6 +157,7 @@ export class FieldRecorder {
     }
     this.stream = stream
     this.liveText = ''
+    this.openGraph(stream)
     if (this.listener.onTranscript) {
       const ear = new LiveEar({
         onPartial: (text) => {
@@ -176,9 +178,8 @@ export class FieldRecorder {
         onStatus: () => {},
       })
       this.ear = ear
-      ear.open(stream)
+      ear.open(stream, this.ctx)
     }
-    this.openGraph(stream)
     const lead = performance.now() - this.markAt
     this.markAt = performance.now()
     this.ranMs = 0

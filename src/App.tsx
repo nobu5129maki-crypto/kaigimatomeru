@@ -1,5 +1,16 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react'
-import { audioFileName, formatClock, recordingBlock } from './capture'
+import {
+  MIC_PREF_KEY,
+  audioFileName,
+  formatClock,
+  inputLevelHint,
+  inputLevelNote,
+  listMicDevices,
+  recordingBlock,
+  type InputLevelHint,
+  type MicDevice,
+} from './capture'
+import { isEarHubReady, onEarHubProgress, warmEar } from './earHub'
 import { applyDraft, draftKey, isDraft, snapshot, type DraftBody } from './draft'
 import { docxBlob, downloadBlob, fileStem, markdownDocument, shareFile, textBlob } from './files'
 import { Manuscript } from './Manuscript'
@@ -54,6 +65,14 @@ function loadQuality(): RecQuality {
     return localStorage.getItem('kaigimatomeru.quality.v1') === 'long' ? 'long' : 'wav'
   } catch {
     return 'wav'
+  }
+}
+
+function loadMicId(): string {
+  try {
+    return localStorage.getItem(MIC_PREF_KEY) ?? ''
+  } catch {
+    return ''
   }
 }
 
@@ -209,6 +228,12 @@ export function App() {
   const [phase, setPhase] = useState<RecPhase>('idle')
   const [elapsed, setElapsed] = useState(0)
   const [quality, setQuality] = useState<RecQuality>(loadQuality)
+  const [micDevices, setMicDevices] = useState<MicDevice[]>([])
+  const [micId, setMicId] = useState(loadMicId)
+  const [earWarmPct, setEarWarmPct] = useState(() => (isEarHubReady() ? 100 : 0))
+  const [earReady, setEarReady] = useState(isEarHubReady)
+  const [levelHint, setLevelHint] = useState<InputLevelHint>('silent')
+  const levelRef = useRef(0)
   const [peaks, setPeaks] = useState<number[]>([])
   const [bytes, setBytes] = useState(0)
   const [marks, setMarks] = useState<RecMark[]>([])
@@ -257,6 +282,60 @@ export function App() {
     setRoster(loadRoster())
   }, [])
 
+  useEffect(() => {
+    if (micBlock) return
+    let alive = true
+    const off = onEarHubProgress((update) => {
+      if (!alive) return
+      setEarWarmPct(Math.round(update.progress))
+    })
+    void warmEar()
+      .then(() => {
+        if (alive) {
+          setEarReady(true)
+          setEarWarmPct(100)
+        }
+      })
+      .catch(() => {
+        if (alive) setEarReady(false)
+      })
+    return () => {
+      alive = false
+      off()
+    }
+  }, [micBlock])
+
+  useEffect(() => {
+    if (micBlock || phase !== 'idle') return
+    let alive = true
+    void listMicDevices().then((devices) => {
+      if (!alive) return
+      setMicDevices(devices)
+      if (micId && devices.length > 0 && !devices.some((device) => device.deviceId === micId)) {
+        setMicId('')
+        try {
+          localStorage.removeItem(MIC_PREF_KEY)
+        } catch {
+          /* 記憶できなくても既定マイクで録れる */
+        }
+      }
+    })
+    return () => {
+      alive = false
+    }
+  }, [micBlock, phase, micId])
+
+  useEffect(() => {
+    if (phase !== 'live') {
+      setLevelHint('silent')
+      return
+    }
+    const timer = window.setInterval(() => {
+      setLevelHint(inputLevelHint(levelRef.current))
+    }, 350)
+    return () => window.clearInterval(timer)
+  }, [phase])
+
   function keepNames(nextTitle = title, nextAttendees = attendees) {
     setRoster((current) => {
       const next = rememberRoster(current, { title: nextTitle, attendees: nextAttendees })
@@ -288,6 +367,7 @@ export function App() {
         setElapsed(seconds)
       },
       onLevel: (level) => {
+        levelRef.current = level
         if (meterRef.current) meterRef.current.style.transform = `scaleX(${level.toFixed(3)})`
       },
       onWave: (next, size) => {
@@ -397,7 +477,10 @@ export function App() {
     setNotice('')
     keepNames()
     const replacing = Boolean(audioBlobRef.current)
-    if (recorderRef.current) recorderRef.current.quality = quality
+    if (recorderRef.current) {
+      recorderRef.current.quality = quality
+      recorderRef.current.deviceId = micId
+    }
     const error = (await recorderRef.current?.start()) ?? ''
     if (error) {
       setRecError(error)
@@ -791,7 +874,13 @@ export function App() {
           >
             <div className="tools">
               {phase === 'idle' ? (
-                <button type="button" className="record" disabled={hearing} onClick={() => void startRecording()} aria-pressed="false">
+                <button
+                  type="button"
+                  className="record"
+                  disabled={hearing || Boolean(micBlock) || !earReady}
+                  onClick={() => void startRecording()}
+                  aria-pressed="false"
+                >
                   <span className="dot" aria-hidden="true" />
                   録音する
                 </button>
@@ -830,14 +919,51 @@ export function App() {
                 }}
               />
             </div>
-            {phase === 'idle' ? (
-              <div className="picks" role="group" aria-label="音質">
-                <button type="button" className={quality === 'wav' ? 'is-on' : ''} onClick={() => setQuality('wav')}>
-                  高音質
-                </button>
-                <button type="button" className={quality === 'long' ? 'is-on' : ''} onClick={() => setQuality('long')}>
-                  長時間
-                </button>
+            {phase === 'idle' && !micBlock ? (
+              <div className="rec-prep">
+                {micDevices.length > 0 ? (
+                  <label className="mic-pick">
+                    <span>マイク</span>
+                    <select
+                      value={micId}
+                      onChange={(event) => {
+                        const next = event.target.value
+                        setMicId(next)
+                        try {
+                          if (next) localStorage.setItem(MIC_PREF_KEY, next)
+                          else localStorage.removeItem(MIC_PREF_KEY)
+                        } catch {
+                          /* 選んだマイクはこの録音だけ有効 */
+                        }
+                      }}
+                    >
+                      <option value="">既定（システム）</option>
+                      {micDevices.map((device) => (
+                        <option key={device.deviceId} value={device.deviceId}>
+                          {device.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <p className="fine">マイク一覧は、ブラウザが許可したあとに出ます。</p>
+                )}
+                <div className="picks" role="group" aria-label="音質">
+                  <button type="button" className={quality === 'wav' ? 'is-on' : ''} onClick={() => setQuality('wav')}>
+                    高音質
+                  </button>
+                  <button type="button" className={quality === 'long' ? 'is-on' : ''} onClick={() => setQuality('long')}>
+                    長時間
+                  </button>
+                </div>
+                {!earReady ? (
+                  <p className="fine" aria-live="polite">
+                    文字起こしの準備をしています（{earWarmPct}%）
+                    {earWarmPct >= 100 ? '…' : ''}
+                  </p>
+                ) : (
+                  <p className="fine">文字起こしの準備ができています。録音を始められます。</p>
+                )}
               </div>
             ) : null}
             {peaks.length > 0 ? (
@@ -854,9 +980,16 @@ export function App() {
               />
             ) : null}
             {phase !== 'idle' ? (
-              <div className="meter" aria-hidden="true">
-                <span ref={meterRef} />
-              </div>
+              <>
+                <div className="meter" aria-hidden="true">
+                  <span ref={meterRef} />
+                </div>
+                {inputLevelNote(levelHint) ? (
+                  <p className="level-hint" aria-live="polite">
+                    {inputLevelNote(levelHint)}
+                  </p>
+                ) : null}
+              </>
             ) : null}
             {bytes > 0 ? (
               <p className="fine">

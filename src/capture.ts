@@ -63,8 +63,14 @@ export function speechCovers(marks: number[], capturedAt: number, audioMs: numbe
   return marks.some((mark) => mark >= start && mark <= end)
 }
 
-export function meetingMicConstraints(): MediaTrackConstraints {
-  return {
+export const MIC_PREF_KEY = 'kaigimatomeru.mic.v1'
+
+export type MicDevice = { deviceId: string; label: string }
+
+export type InputLevelHint = 'silent' | 'quiet' | 'good' | 'loud' | 'clip'
+
+export function meetingMicConstraints(deviceId?: string): MediaTrackConstraints {
+  const base = {
     echoCancellation: true,
     noiseSuppression: true,
     autoGainControl: true,
@@ -72,17 +78,62 @@ export function meetingMicConstraints(): MediaTrackConstraints {
     sampleRate: { ideal: 48000 },
     voiceIsolation: true,
   } as MediaTrackConstraints
+  if (!deviceId) return base
+  return { ...base, deviceId: { exact: deviceId } } as MediaTrackConstraints
+}
+
+/** ブラウザに登録されたマイク一覧。名前が空のときは一度マイク許可を取る。 */
+export async function listMicDevices(): Promise<MicDevice[]> {
+  if (!navigator.mediaDevices?.enumerateDevices) return []
+  let devices = await navigator.mediaDevices.enumerateDevices()
+  let inputs = devices.filter((device) => device.kind === 'audioinput')
+  if (inputs.length > 0 && inputs.every((device) => !device.label)) {
+    try {
+      const probe = await openMeetingMic()
+      probe.getTracks().forEach((track) => track.stop())
+      devices = await navigator.mediaDevices.enumerateDevices()
+      inputs = devices.filter((device) => device.kind === 'audioinput')
+    } catch {
+      /* 許可がなければ deviceId だけ返す */
+    }
+  }
+  return inputs.map((device, index) => ({
+    deviceId: device.deviceId,
+    label: device.label.trim() || `マイク ${index + 1}`,
+  }))
+}
+
+export function inputLevelHint(level: number): InputLevelHint {
+  if (level < 0.02) return 'silent'
+  if (level < 0.08) return 'quiet'
+  if (level > 0.95) return 'clip'
+  if (level > 0.78) return 'loud'
+  return 'good'
+}
+
+export function inputLevelNote(hint: InputLevelHint): string {
+  if (hint === 'silent') return '音が拾えていません。マイクの許可と入力デバイスを確認してください。'
+  if (hint === 'quiet') return '音声が小さめです。マイクに近づくか、OSの入力音量を上げてください。'
+  if (hint === 'loud') return '音声が大きめです。マイクを少し離すと聞き取りやすくなります。'
+  if (hint === 'clip') return '音が大きすぎます（歪みの恐れ）。マイクを離すか、入力感度を下げてください。'
+  return ''
 }
 
 /** 会議向けマイク。voiceIsolation 非対応時は標準のノイズ除去のみ。 */
-export async function openMeetingMic(): Promise<MediaStream> {
+export async function openMeetingMic(deviceId?: string): Promise<MediaStream> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('mic')
-  const full = meetingMicConstraints()
+  const tryOpen = async (constraints: MediaTrackConstraints) => navigator.mediaDevices.getUserMedia({ audio: constraints })
+  const full = meetingMicConstraints(deviceId)
   try {
-    return await navigator.mediaDevices.getUserMedia({ audio: full })
+    return await tryOpen(full)
   } catch {
-    const fallback = { ...full, voiceIsolation: false } as MediaTrackConstraints
-    return navigator.mediaDevices.getUserMedia({ audio: fallback })
+    const noVoice = { ...full, voiceIsolation: false } as MediaTrackConstraints
+    try {
+      return await tryOpen(noVoice)
+    } catch {
+      if (!deviceId) throw new Error('mic')
+      return tryOpen(meetingMicConstraints())
+    }
   }
 }
 
@@ -169,7 +220,6 @@ export class MeetingRecorder {
   private localStarted = false
   private recorder: MediaRecorder | null = null
   private stream: MediaStream | null = null
-  private audio: AudioContext | null = null
   private analyser: AnalyserNode | null = null
   private samples: Uint8Array<ArrayBuffer> | null = null
   private chunks: Blob[] = []
@@ -431,7 +481,7 @@ export class MeetingRecorder {
     let stream: MediaStream
     try {
       // エコー除去と雑音抑制は、スピーカーのラジオを声以外として消す。
-      stream = await navigator.mediaDevices.getUserMedia({ audio: meetingMicConstraints() })
+      stream = await openMeetingMic()
     } catch {
       if (this.phase !== 'live') return
       if (this.speech) {
@@ -447,6 +497,7 @@ export class MeetingRecorder {
       return
     }
     this.stream = stream
+    this.primeAudio()
     this.primeAudio()
     this.openMeter(stream)
     try {
@@ -517,22 +568,19 @@ export class MeetingRecorder {
   }
 
   private openMeter(stream: MediaStream): void {
-    const Ctx = window.AudioContext
-    if (!Ctx) return
+    if (!this.liveCtx || this.liveCtx.state === 'closed') return
     try {
-      const audio = new Ctx()
-      void audio.resume()
-      const source = audio.createMediaStreamSource(stream)
-      const analyser = audio.createAnalyser()
+      void this.liveCtx.resume()
+      const source = this.liveCtx.createMediaStreamSource(stream)
+      const analyser = this.liveCtx.createAnalyser()
       analyser.fftSize = 1024
       analyser.smoothingTimeConstant = 0.65
       source.connect(analyser)
-      this.audio = audio
       this.analyser = analyser
       this.samples = new Uint8Array(new ArrayBuffer(analyser.fftSize))
     } catch {
-      this.audio = null
       this.analyser = null
+      this.samples = null
     }
   }
 
@@ -612,8 +660,6 @@ export class MeetingRecorder {
   private releaseHardware(): void {
     this.stream?.getTracks().forEach((track) => track.stop())
     this.stream = null
-    void this.audio?.close()
-    this.audio = null
     this.analyser = null
     this.samples = null
     void this.wake?.release()

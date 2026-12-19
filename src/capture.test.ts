@@ -6,6 +6,8 @@ import {
   formatClock,
   heardAlready,
   liveTranscript,
+  inputLevelHint,
+  inputLevelNote,
   meetingMicConstraints,
   mergeHeard,
   pickRecordingFormat,
@@ -60,6 +62,18 @@ describe('録音の文字', () => {
     const audio = meetingMicConstraints()
     expect(audio.echoCancellation).toBe(true)
     expect(audio.noiseSuppression).toBe(true)
+    const picked = meetingMicConstraints('mic-test-id') as MediaTrackConstraints & { deviceId?: { exact: string } }
+    expect(picked.deviceId?.exact).toBe('mic-test-id')
+  })
+
+  it('入力レベルに応じた案内を返す', () => {
+    expect(inputLevelHint(0)).toBe('silent')
+    expect(inputLevelHint(0.05)).toBe('quiet')
+    expect(inputLevelHint(0.3)).toBe('good')
+    expect(inputLevelHint(0.85)).toBe('loud')
+    expect(inputLevelHint(0.98)).toBe('clip')
+    expect(inputLevelNote('good')).toBe('')
+    expect(inputLevelNote('quiet').length).toBeGreaterThan(4)
   })
 
   it('録音形式を例外なく選ぶ', () => {
