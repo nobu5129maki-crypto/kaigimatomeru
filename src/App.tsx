@@ -20,6 +20,7 @@ import {
   charCount,
   documentText,
   orderStyles,
+  pickOneShape,
   summarize,
   type LengthId,
   type StyleId,
@@ -30,6 +31,7 @@ const HISTORY_KEY = 'kaigimatomeru.history.v1'
 const PREF_KEY = 'kaigimatomeru.pref.v1'
 const ROSTER_KEY = 'kaigimatomeru.roster.v2'
 const SPEAKER_KEY = 'kaigimatomeru.speakers.v1'
+const DEFAULT_SHAPE: StyleId = 'fivew'
 
 type HistoryItem = {
   id: string
@@ -131,7 +133,9 @@ function loadPref(): Pref {
     }
     const length = isLength(parsed.length) ? parsed.length : 'c200'
     const shapes = Array.isArray(parsed.shapes)
-      ? parsed.shapes.filter((id): id is StyleId => isStyle(id) && STYLES[id].group === 'shape')
+      ? parsed.shapes
+          .filter((id): id is StyleId => isStyle(id) && STYLES[id].group === 'shape')
+          .slice(0, 1)
       : []
     let voice = isStyle(parsed.voice) && STYLES[parsed.voice].group === 'voice' ? parsed.voice : null
     let record = isStyle(parsed.record) && STYLES[parsed.record].group === 'record' ? parsed.record : null
@@ -144,8 +148,11 @@ function loadPref(): Pref {
         return { length: 'point', styles: [] }
       }
     }
-    const picked = orderStyles([...shapes, ...(voice ? [voice] : []), ...(record ? [record] : [])])
-    return { length, styles: picked.length ? picked : ['memo'] }
+    let picked = pickOneShape(orderStyles([...shapes, ...(voice ? [voice] : []), ...(record ? [record] : [])]))
+    if (length !== 'point' && !picked.some((id) => STYLES[id].group === 'shape')) {
+      picked = orderStyles([DEFAULT_SHAPE, ...picked])
+    }
+    return { length, styles: picked.length ? picked : [DEFAULT_SHAPE, 'memo'] }
   } catch {
     return { length: 'c200', styles: [] }
   }
@@ -269,7 +276,7 @@ export function App() {
   }
 
   useEffect(() => {
-    const shapes = styles.filter((id) => STYLES[id].group === 'shape')
+    const shapes = styles.filter((id) => STYLES[id].group === 'shape').slice(0, 1)
     const voice = styles.find((id) => STYLES[id].group === 'voice') ?? null
     const record = styles.find((id) => STYLES[id].group === 'record') ?? null
     localStorage.setItem(
@@ -483,9 +490,7 @@ export function App() {
       const group = STYLES[id].group
       if (group === 'shape') {
         const rest = current.filter((item) => STYLES[item].group !== 'shape')
-        const shapes = current.filter((item) => STYLES[item].group === 'shape')
-        const nextShapes = shapes.includes(id) ? shapes.filter((item) => item !== id) : [...shapes, id]
-        return orderStyles([...rest, ...nextShapes])
+        return orderStyles([...rest, id])
       }
       const rest = current.filter((item) => STYLES[item].group !== group)
       if (current.includes(id)) return rest
@@ -494,9 +499,12 @@ export function App() {
   }
 
   function summarySelection(): { length: LengthId; styles: StyleId[] } {
-    const body = styles.filter((id) => id !== 'point')
+    const body = pickOneShape(styles.filter((id) => id !== 'point'))
     if (length === 'point') return { length: 'point', styles: orderStyles([...body, 'point']) }
-    return { length, styles: body.length ? body : ['memo'] }
+    if (!body.some((id) => STYLES[id].group === 'shape')) {
+      return { length, styles: orderStyles([DEFAULT_SHAPE, ...body]) }
+    }
+    return { length, styles: body.length ? body : [DEFAULT_SHAPE, 'memo'] }
   }
 
   useEffect(() => {
@@ -936,20 +944,18 @@ export function App() {
               </button>
             </div>
           </fieldset>
-          <p className="fine">選んだ長さ、形、調子、型、話者は、一つの文にまとめます。形は複数選べます。</p>
-          {STYLE_GROUPS.filter((group) => group.id !== 'live').map((group) => {
-            const multi = group.id === 'shape'
-            return (
+          <p className="fine">選んだ長さ、形、調子、型、話者は、一つの文にまとめます。形は1つだけ選べます。</p>
+          {STYLE_GROUPS.filter((group) => group.id !== 'live').map((group) => (
               <fieldset key={group.id}>
                 <legend>{group.label}</legend>
-                <div className="choices styles" role={multi ? 'group' : 'radiogroup'} aria-label={group.label}>
+                <div className="choices styles" role="radiogroup" aria-label={group.label}>
                   {(Object.keys(STYLES) as StyleId[])
                     .filter((id) => STYLES[id].group === group.id)
                     .map((id) => (
                       <button
                         key={id}
                         type="button"
-                        role={multi ? 'checkbox' : 'radio'}
+                        role="radio"
                         aria-checked={styles.includes(id)}
                         className={styles.includes(id) ? 'choice is-on' : 'choice'}
                         onClick={() => chooseStyle(id)}
@@ -960,8 +966,7 @@ export function App() {
                     ))}
                 </div>
               </fieldset>
-            )
-          })}
+            ))}
           <fieldset>
             <legend>話者</legend>
             <div className="choices styles" role="radiogroup" aria-label="話者">

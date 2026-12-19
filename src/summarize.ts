@@ -41,16 +41,56 @@ export const STYLE_GROUPS: { id: StyleGroup; label: string }[] = [
 ]
 
 export const STYLES: Record<StyleId, { label: string; hint: string; group: StyleGroup }> = {
-  titled: { label: '見出しをつける', hint: 'タイトルを一つつけます', group: 'shape' },
-  bullets: { label: '箇条書き', hint: '発言を要約し、一つのことずつ残します', group: 'shape' },
-  titledList: { label: '見出しと箇条書き', hint: '見出しの下を、要約した項目で読みます', group: 'shape' },
-  lead: { label: '結論からはじめる', hint: '最初に決まったこと、あとから経緯です', group: 'shape' },
-  timeline: { label: '時系列', hint: '話の流れが分かる順で残します', group: 'shape' },
-  contrast: { label: '賛成と懸念', hint: 'まとまったことと、残った不安を分けます', group: 'shape' },
-  todo: { label: 'やること', hint: '誰が何をするかを項目にします', group: 'shape' },
-  flash: { label: '速報', hint: '見出しと、いま分かっている要点です', group: 'shape' },
-  fivew: { label: '5W1H', hint: '何を、なぜ、いつ、どこで、どのようにに分けます', group: 'shape' },
-  report: { label: '報告書', hint: '要旨、本文、やることに分けます', group: 'shape' },
+  titled: {
+    label: '見出しをつける',
+    hint: '1行目にタイトル（見出し）を1つだけ書く。2行目以降に本文を書く。見出しに番号や装飾は付けない。',
+    group: 'shape',
+  },
+  bullets: {
+    label: '箇条書き',
+    hint: '箇条書きのみで出力する。各項目は「・」で始め、1項目につき1つの要点だけを書く。見出しや前置きは付けない。',
+    group: 'shape',
+  },
+  titledList: {
+    label: '見出しと箇条書き',
+    hint: '大きな見出しを付け、その下を箇条書きにする。見出しは必要最小限（2〜4個）に抑え、各見出しの下に関連項目を「・」で列挙する。',
+    group: 'shape',
+  },
+  lead: {
+    label: '結論からはじめる',
+    hint: '最初に「決定事項」または「結論」を書く。その後に「経緯・議論の要点」を書く。決定事項がなければ「決定事項：なし」と明記する。',
+    group: 'shape',
+  },
+  timeline: {
+    label: '時系列',
+    hint: '話の流れが分かる順番でまとめる。時間や順番が分かる場合は「最初に〜」「次に〜」「最後に〜」などの接続を使い、時系列を崩さない。',
+    group: 'shape',
+  },
+  contrast: {
+    label: '賛成と懸念',
+    hint: '■まとまったこと（合意・賛成された点）と■残った懸念・反対意見の2つに必ず分ける。該当がない場合は「なし」と書く。',
+    group: 'shape',
+  },
+  todo: {
+    label: 'やること',
+    hint: '「誰が・何を・いつまでに」が分かる箇条書き（例：・担当 やること（期限：〇〇））。発言にない担当・期限は担当未定・期限未設定。決定事項とToDoを混同しない。',
+    group: 'shape',
+  },
+  flash: {
+    label: '速報',
+    hint: '1行目に短い見出しを付ける。続けて「いま分かっている要点」を3〜5項目の箇条書きで書く。詳細な経緯は入れない。',
+    group: 'shape',
+  },
+  fivew: {
+    label: '5W1H',
+    hint: '■何を（What）■なぜ（Why）■いつ（When）■どこで（Where）■誰が（Who）■どのように（How）に分ける。該当がない項目は「なし」と書く。',
+    group: 'shape',
+  },
+  report: {
+    label: '報告書',
+    hint: '■要旨、■本文（経緯・議論の要点）、■やること（ToDo）の3つの見出しで必ず分ける。',
+    group: 'shape',
+  },
   news: { label: '新聞記事', hint: '見出し、リード、本文の順です', group: 'voice' },
   politics: { label: '政治記者風', hint: '決まったこと、論点、宿題、次回に分けます', group: 'voice' },
   memo: { label: '読みやすいメモ', hint: '話した順に、要点だけを残します', group: 'voice' },
@@ -125,6 +165,18 @@ export function orderStyles(styles: StyleId[]): StyleId[] {
   return [...styles].sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))
 }
 
+/** 形は1つだけ。調子・記録の型はそのまま残す。 */
+export function pickOneShape(styles: StyleId[], prefer?: StyleId): StyleId[] {
+  const shapes = styles.filter((id) => STYLES[id].group === 'shape')
+  const rest = styles.filter((id) => STYLES[id].group !== 'shape')
+  const shape =
+    prefer && STYLES[prefer].group === 'shape' && shapes.includes(prefer)
+      ? prefer
+      : shapes[0]
+  if (!shape) return orderStyles(rest)
+  return orderStyles([shape, ...rest])
+}
+
 function normalizeStyles(styles: StyleId[] | undefined, fallback: StyleId): StyleId[] {
   const list = (styles ?? []).filter((id) => id in STYLES)
   return list.length ? orderStyles(list) : [fallback]
@@ -141,7 +193,10 @@ export function summarize(input: SummarizeInput & { styles?: StyleId[] }): Summa
 }
 
 function summarizeChosen(input: SummarizeInput & { styles?: StyleId[] }): SummaryResult {
-  const chosen = normalizeStyles(input.styles, input.style).filter((id, index, all) => all.indexOf(id) === index)
+  const chosen = pickOneShape(
+    normalizeStyles(input.styles, input.style).filter((id, index, all) => all.indexOf(id) === index),
+    input.style,
+  )
   const withPoint =
     input.length === 'point' && !chosen.includes('point') ? orderStyles([...chosen, 'point']) : chosen
   if (withPoint.length > 1) return summarizeShapes(input, withPoint)

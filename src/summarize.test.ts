@@ -492,7 +492,7 @@ describe('まとめ', () => {
     expect(doc.plain).toContain('980')
   })
 
-  it('形を複数選ぶと、それぞれの見出しで一つの原稿に並ぶ', () => {
+  it('形が複数指定されても、先頭の1つだけを使う', () => {
     const doc = summarize({
       text: SAMPLE_TRANSCRIPT,
       title: SAMPLE_TITLE,
@@ -504,14 +504,10 @@ describe('まとめ', () => {
     })
     expect(doc.charCount).toBeLessThanOrEqual(doc.max)
     expect(doc.charCount).toBeGreaterThan(0)
-    expect(doc.styleLabel).toContain('箇条書き')
-    expect(doc.styleLabel).toContain('やること')
+    expect(doc.styleLabel).toBe('箇条書き')
     expect(doc.blocks).toHaveLength(1)
-    expect(doc.blocks[0]?.heading).toBe('')
-    expect(doc.plain).not.toContain('箇条書き')
-    expect(doc.plain).toContain('980')
     expect(doc.plain).toContain('要点は')
-    expect(doc.plain).toContain('やることは')
+    expect(doc.plain).not.toContain('やることは')
   })
 
   it('短い原稿でも、選んだ形の見出しは残る', () => {
@@ -522,7 +518,6 @@ describe('まとめ', () => {
       attendees: '',
       length: 'c400',
       style: 'bullets',
-      styles: ['bullets', 'todo'],
     })
     expect(doc.blocks).toHaveLength(1)
     expect(doc.plain).toContain('980')
