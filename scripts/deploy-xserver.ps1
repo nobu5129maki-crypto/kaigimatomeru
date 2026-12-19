@@ -8,7 +8,7 @@ $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 Set-Location $root
 npx vite build | Out-Host
 
-$key = Join-Path $env:TEMP 'kaigimatomeru-deploy-key'
+$key = Join-Path $env:TEMP "kaigimatomeru-deploy-$([Guid]::NewGuid().ToString('N')).key"
 Copy-Item $KeySrc $key -Force
 icacls $key /inheritance:r | Out-Null
 icacls $key /grant:r "${env:USERNAME}:(R)" | Out-Null
