@@ -165,16 +165,20 @@ export function orderStyles(styles: StyleId[]): StyleId[] {
   return [...styles].sort((a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0))
 }
 
-/** 形は1つだけ。調子・記録の型はそのまま残す。 */
+/** まとめに使う「形」は1つだけ。文章の調子・記録の型は含めない。 */
 export function pickOneShape(styles: StyleId[], prefer?: StyleId): StyleId[] {
   const shapes = styles.filter((id) => STYLES[id].group === 'shape')
-  const rest = styles.filter((id) => STYLES[id].group !== 'shape')
-  const shape =
-    prefer && STYLES[prefer].group === 'shape' && shapes.includes(prefer)
-      ? prefer
-      : shapes[0]
-  if (!shape) return orderStyles(rest)
-  return orderStyles([shape, ...rest])
+  if (shapes.length === 0) return []
+  if (prefer && STYLES[prefer].group === 'shape' && shapes.includes(prefer)) return [prefer]
+  return [shapes[0]]
+}
+
+function primaryShape(input: SummarizeInput & { styles?: StyleId[] }): StyleId {
+  const listed = normalizeStyles(input.styles, input.style).filter((id, index, all) => all.indexOf(id) === index)
+  const picked = pickOneShape(listed, STYLES[input.style].group === 'shape' ? input.style : undefined)[0]
+  if (picked) return picked
+  if (STYLES[input.style].group === 'shape') return input.style
+  return 'fivew'
 }
 
 function normalizeStyles(styles: StyleId[] | undefined, fallback: StyleId): StyleId[] {
@@ -193,15 +197,8 @@ export function summarize(input: SummarizeInput & { styles?: StyleId[] }): Summa
 }
 
 function summarizeChosen(input: SummarizeInput & { styles?: StyleId[] }): SummaryResult {
-  const chosen = pickOneShape(
-    normalizeStyles(input.styles, input.style).filter((id, index, all) => all.indexOf(id) === index),
-    input.style,
-  )
-  const withPoint =
-    input.length === 'point' && !chosen.includes('point') ? orderStyles([...chosen, 'point']) : chosen
-  if (withPoint.length > 1) return summarizeShapes(input, withPoint)
-  if (withPoint[0] === 'point' || input.length === 'point') return summarizePoint(input)
-  return summarizeSingle({ ...input, style: withPoint[0] })
+  if (input.length === 'point') return summarizePoint(input)
+  return summarizeSingle({ ...input, style: primaryShape(input) })
 }
 
 function summarizeSingle(input: SummarizeInput): SummaryResult {
@@ -249,45 +246,6 @@ function summarizeSingle(input: SummarizeInput): SummaryResult {
     charCount: fitted.charCount,
     note,
     title: title || fitted.headline || '会議まとめ',
-  }
-}
-
-function summarizeShapes(input: SummarizeInput, shapes: StyleId[]): SummaryResult {
-  const length = LENGTHS[input.length]
-  const title = input.title.trim()
-  const source = scoreUnits(splitUnits(input.text), shapes[0] ?? 'memo')
-  const blocks: SummaryBlock[] = []
-  let headline = ''
-  for (const style of shapes) {
-    const part = render(style, source, title)
-    if (!headline && part.headline && part.headline !== title) headline = part.headline
-    blocks.push(...part.blocks)
-  }
-  const woven = weavePiece(blocks)
-  const body = woven.length ? forceTrim(finish({ headline, blocks: woven }), length.max) : finish({ headline: '', blocks: [] })
-  let note = ''
-  if (body.charCount > 0 && body.charCount < length.min) {
-    note = '原稿が短いため、指定より短くなっています。話していないことは足していません。'
-  }
-  return {
-    title: title || headline || '会議まとめ',
-    headline,
-    dateline: formatJapaneseDate(input.date),
-    attendees: input.attendees.trim(),
-    blocks: body.blocks,
-    plain: body.plain,
-    charCount: body.charCount,
-    target: length.target,
-    min: length.min,
-    max: length.max,
-    note,
-    style: shapes[0] === 'point' && shapes.length > 1 ? shapes.find((id) => id !== 'point') ?? 'point' : shapes[0],
-    length: input.length,
-    styleLabel: shapes
-      .filter((id) => !(input.length === 'point' && id === 'point'))
-      .map((id) => STYLES[id].label)
-      .join('、') || STYLES.point.label,
-    lengthLabel: length.label,
   }
 }
 
@@ -640,94 +598,6 @@ function itemClause(line: string): string {
   if (charCount(first) <= 42) return first
   const short = pointClause(first)
   return short || first
-}
-
-const SENTENCE_LABELS = [
-  '分かっていること',
-  'まとまったこと',
-  '残っていること',
-  '確認されたこと',
-  '保留・懸念',
-  '決まったこと',
-  '言いたいこと',
-  '決定事項',
-  '確認事項',
-  'どのように',
-  'はじめに',
-  'そのあと',
-  '結論',
-  '経緯',
-  '次に',
-  '要点',
-  'やること',
-  '期限',
-  '何を',
-  'なぜ',
-  'いつ',
-  'どこで',
-  '誰が',
-  '要旨',
-  '本文',
-  'リード',
-  '用件',
-  '論点',
-  '宿題',
-  '次回',
-]
-
-function weavePiece(blocks: SummaryBlock[]): SummaryBlock[] {
-  const opening: string[] = []
-  const closing: string[] = []
-  const lead: string[] = []
-  const rest: string[] = []
-  const seen = new Set<string>()
-  const keep = (bucket: string[], text: string, loose: boolean) => {
-    const core = text.trim()
-    if (charCount(core) < 4 || seen.has(core)) return
-    if (loose && [...seen].some((item) => item.includes(core) || core.includes(item))) return
-    seen.add(core)
-    bucket.push(core)
-  }
-  for (const block of blocks) {
-    for (const line of block.lines) {
-      let current: string[] | null = null
-      const flush = () => {
-        if (!current || current.length === 0) return
-        keep(lead, current.join('、'), false)
-        current = null
-      }
-      for (const chunk of line.replace(/[。！？!?…]+$/g, '').split('、')) {
-        const text = chunk.trim()
-        if (!text) continue
-        if (text === '会議の要点を共有します') {
-          flush()
-          keep(opening, text, false)
-          continue
-        }
-        if (text === '以上です') {
-          flush()
-          keep(closing, text, false)
-          continue
-        }
-        const label = SENTENCE_LABELS.find((name) => text.startsWith(`${name}は`))
-        if (label) {
-          flush()
-          current = [text]
-          continue
-        }
-        if (current && charCount(`${current.join('、')}、${text}`) <= 48) {
-          current.push(text)
-          continue
-        }
-        flush()
-        keep(rest, text, true)
-      }
-      flush()
-    }
-  }
-  const parts = [...opening, ...lead, ...rest, ...closing]
-  if (parts.length === 0) return []
-  return [{ heading: '', lines: [`${parts.join('、')}。`] }]
 }
 
 function stampSpeakers(result: SummaryResult, transcript: string, attendees: string): SummaryResult {

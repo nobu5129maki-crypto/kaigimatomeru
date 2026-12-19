@@ -137,34 +137,27 @@ function loadPref(): Pref {
           .filter((id): id is StyleId => isStyle(id) && STYLES[id].group === 'shape')
           .slice(0, 1)
       : []
-    let voice = isStyle(parsed.voice) && STYLES[parsed.voice].group === 'voice' ? parsed.voice : null
-    let record = isStyle(parsed.record) && STYLES[parsed.record].group === 'record' ? parsed.record : null
-    if (!voice && !record && shapes.length === 0 && isStyle(parsed.style)) {
-      const group = STYLES[parsed.style].group
-      if (group === 'shape') shapes.push(parsed.style)
-      else if (group === 'voice') voice = parsed.style
-      else if (group === 'record') record = parsed.style
-      else if (parsed.style === 'point') {
-        return { length: 'point', styles: [] }
-      }
+    if (shapes.length === 0 && isStyle(parsed.style) && STYLES[parsed.style].group === 'shape') {
+      shapes.push(parsed.style)
     }
-    let picked = pickOneShape(orderStyles([...shapes, ...(voice ? [voice] : []), ...(record ? [record] : [])]))
-    if (length !== 'point' && !picked.some((id) => STYLES[id].group === 'shape')) {
-      picked = orderStyles([DEFAULT_SHAPE, ...picked])
+    if (length === 'point') {
+      return { length: 'point', styles: shapes.length ? shapes : [DEFAULT_SHAPE] }
     }
-    return { length, styles: picked.length ? picked : [DEFAULT_SHAPE, 'memo'] }
+    const shape = shapes[0] ?? DEFAULT_SHAPE
+    return { length, styles: [shape] }
   } catch {
-    return { length: 'c200', styles: [] }
+    return { length: 'c200', styles: [DEFAULT_SHAPE] }
   }
 }
 
 function activeStyles(item: { style: StyleId; styles?: StyleId[] }): StyleId[] {
-  const styles = item.styles?.filter((id): id is StyleId => isStyle(id)) ?? []
-  return orderStyles(styles.length ? styles : [item.style])
+  const raw = item.styles?.filter((id): id is StyleId => isStyle(id)) ?? []
+  const shapes = pickOneShape(raw.length ? raw : [item.style])
+  return shapes.length ? shapes : [DEFAULT_SHAPE]
 }
 
 function styleCaption(styles: StyleId[], length: LengthId): string {
-  const labels = styles.filter((id) => id !== 'point').map((id) => STYLES[id].label)
+  const labels = pickOneShape(styles).map((id) => STYLES[id].label)
   if (length === 'point' || (styles.length === 1 && styles[0] === 'point')) {
     return labels.length ? `${STYLES.point.label}、${labels.join('、')}` : STYLES.point.label
   }
@@ -277,16 +270,12 @@ export function App() {
 
   useEffect(() => {
     const shapes = styles.filter((id) => STYLES[id].group === 'shape').slice(0, 1)
-    const voice = styles.find((id) => STYLES[id].group === 'voice') ?? null
-    const record = styles.find((id) => STYLES[id].group === 'record') ?? null
     localStorage.setItem(
       PREF_KEY,
       JSON.stringify({
         length,
-        style: voice || record || shapes[0] || (length === 'point' ? 'point' : 'memo'),
+        style: shapes[0] ?? DEFAULT_SHAPE,
         shapes,
-        voice,
-        record,
       }),
     )
   }, [length, styles])
@@ -489,26 +478,15 @@ export function App() {
     }
   }
 
-  function chooseStyle(id: StyleId) {
-    setStyles((current) => {
-      const group = STYLES[id].group
-      if (group === 'shape') {
-        const rest = current.filter((item) => STYLES[item].group !== 'shape')
-        return orderStyles([...rest, id])
-      }
-      const rest = current.filter((item) => STYLES[item].group !== group)
-      if (current.includes(id)) return rest
-      return orderStyles([...rest, id])
-    })
+  function chooseShape(id: StyleId) {
+    if (STYLES[id].group !== 'shape') return
+    setStyles([id])
   }
 
   function summarySelection(): { length: LengthId; styles: StyleId[] } {
-    const body = pickOneShape(styles.filter((id) => id !== 'point'))
-    if (length === 'point') return { length: 'point', styles: orderStyles([...body, 'point']) }
-    if (!body.some((id) => STYLES[id].group === 'shape')) {
-      return { length, styles: orderStyles([DEFAULT_SHAPE, ...body]) }
-    }
-    return { length, styles: body.length ? body : [DEFAULT_SHAPE, 'memo'] }
+    const shape = pickOneShape(styles)[0] ?? DEFAULT_SHAPE
+    if (length === 'point') return { length: 'point', styles: ['point'] }
+    return { length, styles: [shape] }
   }
 
   useEffect(() => {
@@ -710,7 +688,7 @@ export function App() {
           <p className="brand">会議まとめ</p>
           <h1>録音を、渡せる原稿に。</h1>
           <p className="lede">
-            録音した音声を、選んだ長さ、形、調子、型、話者で一つの文にします。会議の中身はサーバーへ送りません。
+            録音した音声を、選んだ長さと形で一つの文にします。会議の中身はサーバーへ送りません。
           </p>
         </div>
       </header>
@@ -934,7 +912,7 @@ export function App() {
               </div>
             ) : null}
             <p className="fine">
-              高音質は48kHz・16bitのWAVで、1分あたり約6MBです。長時間は容量を抑えます。まとめると、選んだ長さ、形、調子の原稿になります。初回の準備は通信を使います。会議の音声自体は送りません。
+              高音質は48kHz・16bitのWAVで、1分あたり約6MBです。長時間は容量を抑えます。まとめると、選んだ長さと形の原稿になります。初回の準備は通信を使います。会議の音声自体は送りません。
             </p>
             {micBlock ? <p className="alert">{micBlock}</p> : null}
             {recError ? (
@@ -975,8 +953,8 @@ export function App() {
               </button>
             </div>
           </fieldset>
-          <p className="fine">選んだ長さ、形、調子、型、話者は、一つの文にまとめます。形は1つだけ選べます。</p>
-          {STYLE_GROUPS.filter((group) => group.id !== 'live').map((group) => (
+          <p className="fine">長さと形だけが原稿に効きます。形は1つだけ選べます。話者の分け方は文字起こしにだけ使います。</p>
+          {STYLE_GROUPS.filter((group) => group.id === 'shape').map((group) => (
               <fieldset key={group.id}>
                 <legend>{group.label}</legend>
                 <div className="choices styles" role="radiogroup" aria-label={group.label}>
@@ -989,7 +967,7 @@ export function App() {
                         role="radio"
                         aria-checked={styles.includes(id)}
                         className={styles.includes(id) ? 'choice is-on' : 'choice'}
-                        onClick={() => chooseStyle(id)}
+                        onClick={() => chooseShape(id)}
                       >
                         <strong>{STYLES[id].label}</strong>
                         <span>{STYLES[id].hint}</span>
@@ -1040,7 +1018,7 @@ export function App() {
               <p>原稿を書いています。</p>
               <div className="barometer">
                 <div className="barometer-label">
-                  <span>{notice || '選んだ長さ、形、調子で、この端末の中でまとめています。'}</span>
+                  <span>{notice || '選んだ長さと形で、この端末の中でまとめています。'}</span>
                   <strong>{Math.round(bar)}%</strong>
                 </div>
                 <div

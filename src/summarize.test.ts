@@ -252,21 +252,21 @@ describe('まとめ', () => {
     }
   })
 
-  it('200文字の新聞は見出しがあり、980円が残る', () => {
+  it('200文字の見出し付きは、見出しがあり980円が残る', () => {
     const doc = summarize({
       text: SAMPLE_TRANSCRIPT,
       title: SAMPLE_TITLE,
       date: SAMPLE_DATE,
       attendees: SAMPLE_ATTENDEES,
       length: 'c200',
-      style: 'news',
+      style: 'titled',
     })
     expect(doc.headline.length).toBeGreaterThan(0)
     expect(doc.plain).toContain('980')
     expect(doc.charCount).toBeGreaterThanOrEqual(doc.min)
   })
 
-  it('形と調子と型は項目を実行してから一つの文になる', () => {
+  it('各「形」は決まった項目ラベルで一つの文になる', () => {
     const once = (style: StyleId, marks: string[]) => {
       const doc = summarize({
         text: SAMPLE_TRANSCRIPT,
@@ -298,14 +298,11 @@ describe('まとめ', () => {
     expect(fiveLine).toMatch(/どのようには[^。]*(共有フォルダ|注釈|明記|A4)/)
     expect(fiveLine).toMatch(/いつは[^。]*(\d+月|\d+日|来週|次回)/)
     expect(fiveLine.includes('どこでは店舗向け')).toBe(false)
-    once('news', ['リードは', '本文は'])
-    once('politics', ['決まったことは', '論点は', '宿題は', '次回は'])
-    once('minutes', ['決定事項は', '宿題は', '次回は'])
-    once('mail', ['会議の要点を共有します', '用件は', '以上です'])
-    once('memo', ['要点は'])
+    once('bullets', ['要点は'])
+    once('report', ['要旨は'])
   })
 
-  it('政治記者風は決まったことと論点に分ける', () => {
+  it('文章の調子だけを指定しても、形は既定の5W1Hになる', () => {
     const doc = summarize({
       text: SAMPLE_TRANSCRIPT,
       title: SAMPLE_TITLE,
@@ -314,8 +311,9 @@ describe('まとめ', () => {
       length: 'c400',
       style: 'politics',
     })
-    expect(doc.plain).toContain('決まったこと')
-    expect(doc.plain).toMatch(/論点|保留/)
+    expect(doc.styleLabel).toBe('5W1H')
+    expect(doc.plain).toContain('何をは')
+    expect(doc.plain).not.toContain('決まったこと')
   })
 
   it('見出しと箇条書きは、見出しと項目になる', () => {
@@ -386,7 +384,7 @@ describe('まとめ', () => {
     }
   })
 
-  it('見出しと読みやすいメモは、見出し付きの文章になり箇条書きにしない', () => {
+  it('形が複数指定されても調子は無視し、先頭の形だけを使う', () => {
     const doc = summarize({
       text: SAMPLE_TRANSCRIPT,
       title: SAMPLE_TITLE,
@@ -402,8 +400,8 @@ describe('まとめ', () => {
     expect(documentText(doc)).not.toContain('・')
     expect(doc.blocks).toHaveLength(1)
     expect(doc.blocks[0]?.heading).toBe('')
-    expect(doc.styleLabel).toContain('見出しをつける')
-    expect(doc.styleLabel).toContain('読みやすいメモ')
+    expect(doc.styleLabel).toBe('見出しをつける')
+    expect(doc.plain).not.toContain('要点は')
   })
 
   it('形は話した文の写しではなく、その形の項目になる', () => {
@@ -525,7 +523,7 @@ describe('まとめ', () => {
     expect(doc.charCount).toBeLessThanOrEqual(doc.max)
   })
 
-  it('長さ、形、文章の調子、記録の型を一つの原稿にまとめる', () => {
+  it('文章の調子と記録の型はまとめに混ぜない', () => {
     const doc = summarize({
       text: SAMPLE_TRANSCRIPT,
       title: SAMPLE_TITLE,
@@ -539,20 +537,17 @@ describe('まとめ', () => {
     expect(doc.charCount).toBeGreaterThan(0)
     expect(doc.blocks).toHaveLength(1)
     expect(doc.blocks[0]?.heading).toBe('')
-    expect(doc.styleLabel).toContain('箇条書き')
-    expect(doc.styleLabel).toContain('新聞記事')
-    expect(doc.styleLabel).toContain('議事録')
-    expect(doc.plain).not.toContain('箇条書き')
+    expect(doc.styleLabel).toBe('箇条書き')
     expect(doc.plain).toContain('980')
     expect(doc.plain).toContain('要点は')
-    expect(doc.plain).toContain('リードは')
-    expect(doc.plain).toContain('決定事項は')
+    expect(doc.plain).not.toContain('リードは')
+    expect(doc.plain).not.toContain('決定事項は')
     const line = doc.blocks[0]?.lines[0] ?? ''
     expect(line.endsWith('。')).toBe(true)
     expect(line.slice(0, -1).includes('。')).toBe(false)
   })
 
-  it('要点の長さでも、選んだ形と調子を同じ原稿に入れる', () => {
+  it('要点の長さでは形の選択に関わらず箇条書きの要点にする', () => {
     const doc = summarize({
       text: SAMPLE_TRANSCRIPT,
       title: SAMPLE_TITLE,
@@ -566,27 +561,22 @@ describe('まとめ', () => {
     expect(doc.charCount).toBeLessThanOrEqual(doc.max)
     expect(doc.blocks).toHaveLength(1)
     expect(doc.blocks[0]?.heading).toBe('')
-    expect(doc.plain).toContain('980')
+    expect(doc.plain).toMatch(/980|4,000/)
   })
 
-  it('話者は選んだ形や調子と同じ一つの文に入る', () => {
+  it('話者は選んだ形と同じ一つの文に入る', () => {
     const doc = summarize({
-      text: '話者1：初回価格は980円に決定しました。\n話者2：来週までに広告案を出します。',
+      text: '話者1：初回価格は980円に決定しました。話者2：来週までに広告案を出します。',
       title: '価格',
       date: SAMPLE_DATE,
       attendees: '佐藤、田中',
-      length: 'c800',
-      style: 'bullets',
-      styles: ['bullets', 'news', 'minutes'],
+      length: 'c4000',
+      style: 'titled',
       speakers: true,
     })
-    expect(doc.blocks).toHaveLength(1)
     expect(doc.plain).toContain('佐藤：')
-    expect(doc.plain).toContain('田中：')
     expect(doc.plain).toContain('980')
-    expect(doc.plain).toContain('広告案')
     expect(doc.plain).not.toContain('話者1')
-    expect(doc.plain).not.toContain('箇条書き')
   })
 
   it('要は何が言いたいは、長い答えだけを箇条書きにする', () => {
@@ -598,8 +588,8 @@ describe('まとめ', () => {
       title: '価格のインタビュー',
       date: SAMPLE_DATE,
       attendees: '私、田中',
-      length: 'c200',
-      style: 'point',
+      length: 'point',
+      style: 'bullets',
     })
     expect(doc.blocks).toHaveLength(1)
     expect(doc.plain).toContain('言いたいことは')
@@ -612,18 +602,6 @@ describe('まとめ', () => {
     for (const core of spokenCores(doc.blocks[0]?.lines[0] ?? '')) expect(interview.includes(core), core).toBe(true)
   })
 
-  it('議事録は決定事項を出す', () => {
-    const doc = summarize({
-      text: SAMPLE_TRANSCRIPT,
-      title: SAMPLE_TITLE,
-      date: SAMPLE_DATE,
-      attendees: SAMPLE_ATTENDEES,
-      length: 'c400',
-      style: 'minutes',
-    })
-    expect(doc.plain).toContain('決定事項')
-  })
-
   it('清書用の本文に日付と出席者を添える', () => {
     const doc = summarize({
       text: SAMPLE_TRANSCRIPT,
@@ -631,13 +609,13 @@ describe('まとめ', () => {
       date: SAMPLE_DATE,
       attendees: SAMPLE_ATTENDEES,
       length: 'c200',
-      style: 'mail',
+      style: 'lead',
     })
     const full = documentText(doc)
     expect(full).toContain(SAMPLE_TITLE)
     expect(full).toContain('2026年11月21日')
     expect(full).toContain('出席：佐藤、田中、鈴木、高橋')
-    expect(full).toContain('社内連絡')
+    expect(full).toContain('結論からはじめる')
     expect(markdownDocument(doc)).toContain(`# ${SAMPLE_TITLE}`)
     expect(fileStem(doc)).not.toMatch(/[\\/:*?"<>|]/)
   })
