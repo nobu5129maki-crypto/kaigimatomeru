@@ -6,10 +6,13 @@ import {
   formatClock,
   heardAlready,
   liveTranscript,
+  classifyMicLabel,
+  friendlyMicOption,
   inputLevelHint,
   inputLevelNote,
   inputLevelSignal,
   meetingMicConstraints,
+  micChoiceNote,
   mergeHeard,
   pickRecordingFormat,
   speechCovers,
@@ -76,6 +79,15 @@ describe('録音の文字', () => {
     expect(inputLevelHint(0.98)).toBe('clip')
     expect(inputLevelNote('good')).toBe('')
     expect(inputLevelNote('quiet').length).toBeGreaterThan(4)
+  })
+
+  it('マイク名に役割の説明を添える', () => {
+    expect(classifyMicLabel('Speakerphone')).toBe('speakerphone')
+    expect(classifyMicLabel('Headset earpiece')).toBe('headset-call')
+    expect(classifyMicLabel('Headset Microphone')).toBe('headset')
+    expect(friendlyMicOption('Speakerphone')).toContain('会議用スピーカーマイク')
+    expect(micChoiceNote('Headset earpiece')).toContain('通話用')
+    expect(micChoiceNote('')).toContain('迷ったら')
   })
 
   it('録音形式を例外なく選ぶ', () => {

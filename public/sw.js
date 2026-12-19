@@ -1,4 +1,4 @@
-const CACHE = 'kaigimatomeru-v47'
+const CACHE = 'kaigimatomeru-v48'
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting())

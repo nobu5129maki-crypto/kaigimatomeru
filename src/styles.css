@@ -229,6 +229,10 @@ button {
   width: 100%;
   max-width: 28rem;
 }
+.mic-note {
+  margin: 2px 0 0;
+  max-width: 36rem;
+}
 .level-hint {
   margin: 6px 0 0;
   font-size: 0.9rem;

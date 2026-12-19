@@ -67,6 +67,71 @@ export const MIC_PREF_KEY = 'kaigimatomeru.mic.v1'
 
 export type MicDevice = { deviceId: string; label: string }
 
+export type MicKind =
+  | 'default'
+  | 'communications'
+  | 'speakerphone'
+  | 'headset-call'
+  | 'headset'
+  | 'builtin'
+  | 'usb'
+  | 'other'
+
+export function classifyMicLabel(label: string): MicKind {
+  const text = label.trim().toLowerCase()
+  if (!text) return 'default'
+  if (/^(default|既定|デフォルト)\b/.test(text) || text === 'default' || text.includes('既定')) return 'default'
+  if (/communications|通信/.test(text)) return 'communications'
+  if (/speakerphone|スピーカーフォン|conference/.test(text)) return 'speakerphone'
+  if (/earpiece|hands-?free|headset earpiece|通話/.test(text)) return 'headset-call'
+  if (/headset|ヘッドセット|headphone|イヤホン/.test(text)) return 'headset'
+  if (/array|内蔵|internal|realtek|microphone array|マイク配列/.test(text)) return 'builtin'
+  if (/usb|ウェブカメラ|webcam|camera/.test(text)) return 'usb'
+  return 'other'
+}
+
+export function micKindLabel(kind: MicKind): string {
+  if (kind === 'default') return 'いつものマイク'
+  if (kind === 'communications') return '通話用の既定'
+  if (kind === 'speakerphone') return '会議用スピーカーマイク'
+  if (kind === 'headset-call') return 'ヘッドセットの通話用'
+  if (kind === 'headset') return 'ヘッドセットのマイク'
+  if (kind === 'builtin') return 'パソコン内蔵マイク'
+  if (kind === 'usb') return 'USBなどの外付けマイク'
+  return 'その他のマイク'
+}
+
+export function micChoiceNote(label: string): string {
+  const kind = classifyMicLabel(label)
+  if (kind === 'default') {
+    return 'Windowsがいま使っているマイクです。迷ったらこれを選んでください。自分だけ話すならヘッドセット、会議室なら会議用マイクの方が声がはっきり残ります。'
+  }
+  if (kind === 'communications') {
+    return '通話向けにWindowsが選んだマイクです。会議の録音でも使えますが、名前の分かる機器を選ぶと切り替えやすいです。'
+  }
+  if (kind === 'speakerphone') {
+    return '机の上に置く会議用マイクです。複数人の声を拾うときに向きます。遠い席の声は小さくなりやすいので、再生して確認してください。'
+  }
+  if (kind === 'headset-call') {
+    return 'ヘッドセットの通話用マイクです。自分の声は近く入りますが、音が細く聞こえることがあります。録音用の「Headset Microphone」があれば、そちらを優先してください。'
+  }
+  if (kind === 'headset') {
+    return 'ヘッドセットのマイクです。1人または少人数で話すときに向きます。口元に近いので、自分の声がはっきり残りやすいです。'
+  }
+  if (kind === 'builtin') {
+    return 'ノートパソコンなどの内蔵マイクです。手軽ですが、遠い声や部屋の雑音も入りやすいです。可能ならヘッドセットか会議用マイクを使ってください。'
+  }
+  if (kind === 'usb') {
+    return 'USBマイクやウェブカメラのマイクです。機器をパソコンに近づけ、話す人の方へ向けてください。'
+  }
+  return 'この機器で録音します。話したときに赤いバーが動けば使えます。再生して声が小さいときは、別のマイクを試してください。'
+}
+
+export function friendlyMicOption(label: string): string {
+  const name = label.trim() || 'マイク'
+  return `${name}　${micKindLabel(classifyMicLabel(name))}`
+}
+
 export type InputLevelHint = 'silent' | 'quiet' | 'good' | 'loud' | 'clip'
 
 export function meetingMicConstraints(deviceId?: string): MediaTrackConstraints {

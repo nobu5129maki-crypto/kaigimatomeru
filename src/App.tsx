@@ -6,7 +6,9 @@ import {
   inputLevelHint,
   inputLevelNote,
   inputLevelSignal,
+  friendlyMicOption,
   listMicDevices,
+  micChoiceNote,
   recordingBlock,
   type InputLevelHint,
   type MicDevice,
@@ -991,13 +993,16 @@ export function App() {
                         }
                       }}
                     >
-                      <option value="">既定（システム）</option>
+                      <option value="">既定（システム）　いつものマイク</option>
                       {micDevices.map((device) => (
                         <option key={device.deviceId} value={device.deviceId}>
-                          {device.label}
+                          {friendlyMicOption(device.label)}
                         </option>
                       ))}
                     </select>
+                    <p className="fine mic-note">
+                      {micChoiceNote(micDevices.find((device) => device.deviceId === micId)?.label ?? '')}
+                    </p>
                   </label>
                 ) : (
                   <p className="fine">マイク一覧は、ブラウザが許可したあとに出ます。</p>
